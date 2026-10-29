@@ -1,0 +1,50 @@
+package routes
+
+import (
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/Ciptaaaa/Backend-ManagementInternal/controllers"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/middleware"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/models"
+)
+
+type Deps struct {
+	App            *fiber.App
+	Auth           *controllers.AuthController
+	Users          *controllers.UserController
+	AuthMiddleware fiber.Handler
+	MustChange     fiber.Handler
+	// LoginLimiter: kunci IP+email. RefreshLimiter: kunci IP.
+	LoginLimiter   fiber.Handler
+	RefreshLimiter fiber.Handler
+}
+
+func Register(d Deps) {
+	d.App.Get("/health", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{"status": "ok"})
+	})
+
+	api := d.App.Group("/api/v1")
+
+	// Endpoint publik. Login dibatasi per IP+email, refresh hanya per IP
+	// karena klien yang sah melakukan refresh lebih sering dari 5x/menit.
+	publicAuth := api.Group("/auth")
+	publicAuth.Post("/login", d.LoginLimiter, d.Auth.Login)
+	publicAuth.Post("/refresh", d.RefreshLimiter, d.Auth.Refresh)
+
+	// Endpoint butuh login. Logout/me tetap bisa diakses saat must_change_password.
+	authed := api.Group("", d.AuthMiddleware)
+	authed.Post("/auth/logout", d.Auth.Logout)
+	authed.Get("/auth/me", d.Auth.Me)
+	authed.Patch("/auth/change-password", d.MustChange, d.Auth.ChangePassword)
+
+	// Endpoint admin: butuh login, password sudah diganti, dan role ADMIN.
+	admin := api.Group("/users", d.AuthMiddleware, d.MustChange,
+		middleware.RequireRole(string(models.RoleAdmin)))
+	admin.Get("/", d.Users.List)
+	admin.Post("/", d.Users.Create)
+	admin.Get("/:id", d.Users.Get)
+	admin.Patch("/:id", d.Users.Update)
+	admin.Patch("/:id/status", d.Users.SetStatus)
+	admin.Post("/:id/reset-password", d.Users.ResetPassword)
+}
