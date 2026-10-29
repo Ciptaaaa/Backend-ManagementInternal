@@ -1,0 +1,46 @@
+.env
+.env.*
+!.env.example
+
+# Git
+.git
+
+# Binary hasil build lokal
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+server
+main
+
+# Test dan coverage
+*.test
+*.out
+coverage.txt
+
+# Upload lokal — file user tidak boleh ikut ke image
+uploads/
+files/
+tmp/
+data/
+
+# Editor & OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Docker
+.dockerignore
+
+# Binari hasil Makefile
+bin/
+
+# Backup lokal (tahap development)
+backups/
+
+# Dokumen lokal saja — PRD/ARCHITECTURE/RULES/AGENTS tidak masuk repo
+*md
