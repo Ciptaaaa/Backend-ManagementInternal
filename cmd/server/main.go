@@ -21,6 +21,7 @@ import (
 	"github.com/Ciptaaaa/Backend-ManagementInternal/repository"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/routes"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/services"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/storage"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/utils"
 )
 
@@ -77,8 +78,32 @@ func run(log *slog.Logger) error {
 	})
 	lookup := services.NewAuthLookup(repos.User)
 
+	loc, err := time.LoadLocation(cfg.App.Timezone)
+	if err != nil {
+		return fmt.Errorf("load timezone: %w", err)
+	}
+
+	fileStore, err := buildStorage(cfg)
+	if err != nil {
+		return err
+	}
+
+	leaveSvc := services.NewLeaveService(services.LeaveDeps{
+		LeaveTypes: repos.LeaveType,
+		Balances:   repos.LeaveBalance,
+		LeaveReqs:  repos.LeaveRequest,
+		Attach:     repos.LeaveAttach,
+		Holidays:   repos.Holiday,
+		Tx:         repos.Tx,
+		Audit:      auditSvc,
+		Clock:      clock,
+		Files:      fileStore,
+		Location:   loc,
+	})
+
 	authCtl := controllers.NewAuthController(authSvc, userSvc, cfg.IsProduction(), cfg.JWT.RefreshTTL)
 	userCtl := controllers.NewUserController(userSvc)
+	leaveCtl := controllers.NewLeaveController(leaveSvc, loc)
 
 	app := fiber.New(fiber.Config{
 		AppName:      "Backend-ManagementInternal",
@@ -109,6 +134,7 @@ func run(log *slog.Logger) error {
 		App:            app,
 		Auth:           authCtl,
 		Users:          userCtl,
+		Leave:          leaveCtl,
 		AuthMiddleware: middleware.Auth(tm, lookup),
 		MustChange:     middleware.MustChangePassword(),
 		LoginLimiter:   middleware.LoginRateLimit(loginLimiter, clock),
@@ -128,4 +154,15 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	return nil
+}
+
+func buildStorage(cfg *config.Config) (storage.FileStorage, error) {
+	if cfg.Storage.Driver == "local" {
+		s, err := storage.NewLocalStorage(cfg.Storage.LocalDir)
+		if err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
+	return nil, fmt.Errorf("storage driver %q belum didukung", cfg.Storage.Driver)
 }
