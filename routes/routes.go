@@ -12,6 +12,7 @@ type Deps struct {
 	App            *fiber.App
 	Auth           *controllers.AuthController
 	Users          *controllers.UserController
+	Leave          *controllers.LeaveController
 	AuthMiddleware fiber.Handler
 	MustChange     fiber.Handler
 	// LoginLimiter: kunci IP+email. RefreshLimiter: kunci IP.
@@ -47,4 +48,27 @@ func Register(d Deps) {
 	admin.Patch("/:id", d.Users.Update)
 	admin.Patch("/:id/status", d.Users.SetStatus)
 	admin.Post("/:id/reset-password", d.Users.ResetPassword)
+
+	registerLeaveRoutes(api, d)
+}
+
+func registerLeaveRoutes(api fiber.Router, d Deps) {
+	user := api.Group("/leave", d.AuthMiddleware, d.MustChange)
+	// Route statis didaftarkan sebelum "/:id" agar tidak tertangkap sebagai param.
+	user.Get("/types", d.Leave.ListTypes)
+	user.Get("/balances/me", d.Leave.MyBalance)
+	user.Post("/requests/preview", d.Leave.Preview)
+	user.Post("/requests", d.Leave.Submit)
+	user.Get("/requests/me", d.Leave.ListMine)
+	user.Get("/requests/:id", d.Leave.Get)
+	user.Post("/requests/:id/certificates", d.Leave.UpsertCertificate)
+	user.Patch("/requests/:id/cancel", d.Leave.CancelMine)
+
+	adminLeave := api.Group("/admin/leave", d.AuthMiddleware, d.MustChange,
+		middleware.RequireRole(string(models.RoleAdmin)))
+	adminLeave.Get("/requests", d.Leave.AdminList)
+	adminLeave.Patch("/requests/:id/approve", d.Leave.AdminApprove)
+	adminLeave.Patch("/requests/:id/reject", d.Leave.AdminReject)
+	adminLeave.Patch("/requests/:id/cancel", d.Leave.AdminCancel)
+	adminLeave.Patch("/requests/:id/certificates/:attachmentId/review", d.Leave.AdminReviewCertificate)
 }

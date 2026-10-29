@@ -35,4 +35,49 @@ const (
 	AuditRefreshReuse         AuditAction = "REFRESH_TOKEN_REUSE"
 	AuditRefreshGraceHit      AuditAction = "REFRESH_TOKEN_GRACE_HIT"
 	AuditSessionRevoked       AuditAction = "SESSION_REVOKED"
+
+	AuditLeaveSubmitted           AuditAction = "LEAVE_SUBMITTED"
+	AuditLeaveApproved            AuditAction = "LEAVE_APPROVED"
+	AuditLeaveRejected            AuditAction = "LEAVE_REJECTED"
+	AuditLeaveCancelledByOwner    AuditAction = "LEAVE_CANCELLED_BY_OWNER"
+	AuditLeaveCancelledByAdmin    AuditAction = "LEAVE_CANCELLED_BY_ADMIN"
+	AuditLeaveCancelledOnDeactive AuditAction = "LEAVE_CANCELLED_ON_DEACTIVATION"
+	AuditLeaveRecalculated        AuditAction = "LEAVE_RECALCULATED"
+	AuditCertificateAdded         AuditAction = "CERTIFICATE_ADDED"
+	AuditCertificateReplaced      AuditAction = "CERTIFICATE_REPLACED"
+	AuditCertificateReviewed      AuditAction = "CERTIFICATE_REVIEWED"
+	AuditCertificatePurged        AuditAction = "CERTIFICATE_PURGED"
+	AuditAttachmentDeleteFailed   AuditAction = "ATTACHMENT_DELETE_FAILED"
+	AuditLeaveQuotaAdjusted       AuditAction = "LEAVE_QUOTA_ADJUSTED"
+	AuditNegativeBalanceConfirmed AuditAction = "NEGATIVE_BALANCE_CONFIRMED"
+)
+
+type RequestStatus string
+
+const (
+	StatusPending   RequestStatus = "PENDING"
+	StatusApproved  RequestStatus = "APPROVED"
+	StatusRejected  RequestStatus = "REJECTED"
+	StatusCancelled RequestStatus = "CANCELLED"
+)
+
+func (s RequestStatus) IsActive() bool {
+	return s == StatusPending || s == StatusApproved
+}
+
+type CancelReason string
+
+const (
+	CancelByEmployee       CancelReason = "EMPLOYEE_CANCELLED"
+	CancelByAdmin          CancelReason = "ADMIN_CANCELLED"
+	CancelUserDeactivated  CancelReason = "USER_DEACTIVATED"
+	CancelEmployeeInactive CancelReason = "EMPLOYEE_INACTIVE"
+)
+
+type CertificateReviewStatus string
+
+const (
+	CertificatePendingReview CertificateReviewStatus = "PENDING_REVIEW"
+	CertificateValid         CertificateReviewStatus = "VALID"
+	CertificateInvalid       CertificateReviewStatus = "INVALID"
 )
