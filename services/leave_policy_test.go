@@ -87,7 +87,7 @@ func TestEvaluate_WorkingDays(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := LeavePolicy{Type: policy}.Evaluate(EvaluateInput{
+			got, err := LeavePolicy{}.Evaluate(EvaluateInput{
 				Type: policy, StartDate: tt.start, EndDate: tt.end,
 				Now: tt.start.AddDate(0, 0, -7), Holidays: holidays,
 			})
@@ -105,7 +105,7 @@ func TestEvaluate_HolidayDoesNotCountAsWorkingDay(t *testing.T) {
 	// Kamis 1 Jan 2026 libur nasional.
 	holidays := loadedHolidays(2026, d(2026, 1, 1))
 
-	res, err := LeavePolicy{Type: annualPolicy(0)}.Evaluate(EvaluateInput{
+	res, err := LeavePolicy{}.Evaluate(EvaluateInput{
 		Type:      annualPolicy(0),
 		StartDate: d(2026, 1, 1),
 		EndDate:   d(2026, 1, 2),
@@ -118,7 +118,7 @@ func TestEvaluate_HolidayDoesNotCountAsWorkingDay(t *testing.T) {
 
 func TestEvaluate_MinNoticeH2(t *testing.T) {
 	holidays := loadedHolidays(2026)
-	policy := LeavePolicy{Type: annualPolicy(2)}
+	policy := annualPolicy(2)
 
 	tests := []struct {
 		name      string
@@ -137,8 +137,8 @@ func TestEvaluate_MinNoticeH2(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := policy.Evaluate(EvaluateInput{
-				Type: policy.Type, StartDate: tt.start, EndDate: tt.start,
+			_, err := LeavePolicy{}.Evaluate(EvaluateInput{
+				Type: policy, StartDate: tt.start, EndDate: tt.start,
 				Now: tt.now, Holidays: holidays,
 			})
 			if tt.wantError {
@@ -154,16 +154,16 @@ func TestEvaluate_MinNoticeSkipsHoliday(t *testing.T) {
 	// Rabu 7 Jan 2026 submit, Kamis 8 Jan libur. Hari kerja ke-1 = Jumat 9,
 	// ke-2 = Senin 12.
 	holidays := loadedHolidays(2026, d(2026, 1, 8))
-	policy := LeavePolicy{Type: annualPolicy(2)}
+	policy := annualPolicy(2)
 
-	_, err := policy.Evaluate(EvaluateInput{
-		Type: policy.Type, StartDate: d(2026, 1, 9), EndDate: d(2026, 1, 9),
+	_, err := LeavePolicy{}.Evaluate(EvaluateInput{
+		Type: policy, StartDate: d(2026, 1, 9), EndDate: d(2026, 1, 9),
 		Now: d(2026, 1, 7), Holidays: holidays,
 	})
 	assert.ErrorIs(t, err, ErrMinNoticeNotMet, "Jumat hanya hari kerja ke-1 karena Kamis libur")
 
-	_, err = policy.Evaluate(EvaluateInput{
-		Type: policy.Type, StartDate: d(2026, 1, 12), EndDate: d(2026, 1, 12),
+	_, err = LeavePolicy{}.Evaluate(EvaluateInput{
+		Type: policy, StartDate: d(2026, 1, 12), EndDate: d(2026, 1, 12),
 		Now: d(2026, 1, 7), Holidays: holidays,
 	})
 	assert.NoError(t, err, "Senin adalah hari kerja ke-2")
@@ -171,7 +171,7 @@ func TestEvaluate_MinNoticeSkipsHoliday(t *testing.T) {
 
 func TestEvaluate_SickBackdateAndNoFuture(t *testing.T) {
 	holidays := loadedHolidays(2026)
-	policy := LeavePolicy{Type: sickPolicy()}
+	policy := sickPolicy()
 
 	tests := []struct {
 		name      string
@@ -187,8 +187,8 @@ func TestEvaluate_SickBackdateAndNoFuture(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := policy.Evaluate(EvaluateInput{
-				Type: policy.Type, StartDate: tt.start, EndDate: tt.start,
+			_, err := LeavePolicy{}.Evaluate(EvaluateInput{
+				Type: policy, StartDate: tt.start, EndDate: tt.start,
 				Now: tt.now, Holidays: holidays,
 			})
 			if tt.wantError {
@@ -204,7 +204,7 @@ func TestEvaluate_CrossYearRejected(t *testing.T) {
 	holidays := loadedHolidays(2026)
 	holidays.MarkYearLoaded(2027)
 
-	_, err := LeavePolicy{Type: annualPolicy(0)}.Evaluate(EvaluateInput{
+	_, err := LeavePolicy{}.Evaluate(EvaluateInput{
 		Type:      annualPolicy(0),
 		StartDate: d(2026, 12, 30),
 		EndDate:   d(2027, 1, 2),
@@ -217,7 +217,7 @@ func TestEvaluate_CrossYearRejected(t *testing.T) {
 func TestEvaluate_HolidaysNotLoaded(t *testing.T) {
 	holidays := NewHolidaySet() // tidak ada tahun yang ditandai
 
-	_, err := LeavePolicy{Type: annualPolicy(0)}.Evaluate(EvaluateInput{
+	_, err := LeavePolicy{}.Evaluate(EvaluateInput{
 		Type:      annualPolicy(0),
 		StartDate: d(2026, 1, 12),
 		EndDate:   d(2026, 1, 12),
@@ -229,10 +229,9 @@ func TestEvaluate_HolidaysNotLoaded(t *testing.T) {
 
 func TestEvaluate_StreakAnnual(t *testing.T) {
 	holidays := loadedHolidays(2026)
-	policy := LeavePolicy{Type: annualPolicy(0)}
 
 	t.Run("4 hari kerja beruntun ditolak", func(t *testing.T) {
-		_, err := policy.Evaluate(EvaluateInput{
+		_, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: annualPolicy(0), StartDate: d(2026, 1, 12), EndDate: d(2026, 1, 15),
 			Now: d(2026, 1, 1), Holidays: holidays,
 		})
@@ -240,7 +239,7 @@ func TestEvaluate_StreakAnnual(t *testing.T) {
 	})
 
 	t.Run("3 hari diterima", func(t *testing.T) {
-		res, err := policy.Evaluate(EvaluateInput{
+		res, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: annualPolicy(0), StartDate: d(2026, 1, 12), EndDate: d(2026, 1, 14),
 			Now: d(2026, 1, 1), Holidays: holidays,
 		})
@@ -252,7 +251,7 @@ func TestEvaluate_StreakAnnual(t *testing.T) {
 		existing := []ExistingLeave{{
 			StartDate: d(2026, 1, 9), EndDate: d(2026, 1, 9), TotalDays: 1,
 		}}
-		_, err := policy.Evaluate(EvaluateInput{
+		_, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: annualPolicy(0), StartDate: d(2026, 1, 12), EndDate: d(2026, 1, 14),
 			Now: d(2026, 1, 1), Holidays: holidays, ConsecutiveExisting: existing,
 		})
@@ -263,7 +262,7 @@ func TestEvaluate_StreakAnnual(t *testing.T) {
 		existing := []ExistingLeave{{
 			StartDate: d(2026, 1, 9), EndDate: d(2026, 1, 9), TotalDays: 1,
 		}}
-		res, err := policy.Evaluate(EvaluateInput{
+		res, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: annualPolicy(0), StartDate: d(2026, 1, 13), EndDate: d(2026, 1, 14),
 			Now: d(2026, 1, 1), Holidays: holidays, ConsecutiveExisting: existing,
 		})
@@ -274,10 +273,9 @@ func TestEvaluate_StreakAnnual(t *testing.T) {
 
 func TestEvaluate_StreakSickWithCertificate(t *testing.T) {
 	holidays := loadedHolidays(2026)
-	policy := LeavePolicy{Type: sickPolicy()}
 
 	t.Run("7 hari dengan surat diterima", func(t *testing.T) {
-		res, err := policy.Evaluate(EvaluateInput{
+		res, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: sickPolicy(), StartDate: d(2026, 1, 5), EndDate: d(2026, 1, 13),
 			Now: d(2026, 1, 5), Holidays: holidays, HasCert: true,
 		})
@@ -287,7 +285,7 @@ func TestEvaluate_StreakSickWithCertificate(t *testing.T) {
 	})
 
 	t.Run("7 hari tanpa surat ditolak CERTIFICATE_REQUIRED", func(t *testing.T) {
-		_, err := policy.Evaluate(EvaluateInput{
+		_, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: sickPolicy(), StartDate: d(2026, 1, 5), EndDate: d(2026, 1, 13),
 			Now: d(2026, 1, 5), Holidays: holidays, HasCert: false,
 		})
@@ -295,7 +293,7 @@ func TestEvaluate_StreakSickWithCertificate(t *testing.T) {
 	})
 
 	t.Run("8 hari dengan surat ditolak MAX_CONSECUTIVE", func(t *testing.T) {
-		_, err := policy.Evaluate(EvaluateInput{
+		_, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: sickPolicy(), StartDate: d(2026, 1, 5), EndDate: d(2026, 1, 14),
 			Now: d(2026, 1, 5), Holidays: holidays, HasCert: true,
 		})
@@ -307,7 +305,7 @@ func TestEvaluate_DeductedDays(t *testing.T) {
 	holidays := loadedHolidays(2026)
 
 	t.Run("annual selalu memotong", func(t *testing.T) {
-		res, err := LeavePolicy{Type: annualPolicy(0)}.Evaluate(EvaluateInput{
+		res, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: annualPolicy(0), StartDate: d(2026, 1, 12), EndDate: d(2026, 1, 14),
 			Now: d(2026, 1, 1), Holidays: holidays,
 		})
@@ -316,7 +314,7 @@ func TestEvaluate_DeductedDays(t *testing.T) {
 	})
 
 	t.Run("sakit tanpa surat memotong semua", func(t *testing.T) {
-		res, err := LeavePolicy{Type: sickPolicy()}.Evaluate(EvaluateInput{
+		res, err := LeavePolicy{}.Evaluate(EvaluateInput{
 			Type: sickPolicy(), StartDate: d(2026, 1, 5), EndDate: d(2026, 1, 6),
 			Now: d(2026, 1, 5), Holidays: holidays,
 		})
@@ -328,7 +326,7 @@ func TestEvaluate_DeductedDays(t *testing.T) {
 func TestEvaluate_CertificateDueAt(t *testing.T) {
 	holidays := loadedHolidays(2026)
 
-	res, err := LeavePolicy{Type: sickPolicy()}.Evaluate(EvaluateInput{
+	res, err := LeavePolicy{}.Evaluate(EvaluateInput{
 		Type: sickPolicy(), StartDate: d(2026, 1, 5), EndDate: d(2026, 1, 5),
 		Now: d(2026, 1, 5), Holidays: holidays,
 	})
@@ -345,14 +343,14 @@ func TestEvaluate_NullCertLimitMeansNoLimit(t *testing.T) {
 	policy.MaxConsecWithout = 3
 	policy.MaxConsecWith = nil
 
-	_, err := LeavePolicy{Type: policy}.Evaluate(EvaluateInput{
+	_, err := LeavePolicy{}.Evaluate(EvaluateInput{
 		Type: policy, StartDate: d(2026, 1, 12), EndDate: d(2026, 1, 14),
 		Now: d(2026, 1, 1), Holidays: holidays, HasCert: false,
 	})
 	assert.NoError(t, err, "HasCert true pada ANNUAL tidak boleh mengubah batas menjadi 0")
 
 	policy.MaxConsecWith = intPtrForTest(0)
-	_, err = LeavePolicy{Type: policy}.Evaluate(EvaluateInput{
+	_, err = LeavePolicy{}.Evaluate(EvaluateInput{
 		Type: policy, StartDate: d(2026, 1, 12), EndDate: d(2026, 1, 14),
 		Now: d(2026, 1, 1), Holidays: holidays, HasCert: true,
 	})

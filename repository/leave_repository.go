@@ -101,19 +101,26 @@ func (r *leaveBalanceRepository) LockForUpdate(ctx context.Context, userID, leav
 	return &bal, nil
 }
 
+// Summary menghitung saldo. Kuota diambil dari baris leave_balances bila ada;
+// bila belum ada (karyawan baru), dipakai annual_quota_days dari leave_types
+// agar saldo tidak tampil 0 sebelum pengajuan pertama (PRD 5.2).
 func (r *leaveBalanceRepository) Summary(ctx context.Context, userID, leaveTypeID uuid.UUID, year int) (BalanceSummary, error) {
 	db := TxFrom(ctx, r.db)
 
 	var s BalanceSummary
 	err := db.Raw(`
 		SELECT
-			COALESCE((SELECT total_quota FROM leave_balances
-			          WHERE user_id = ? AND leave_type_id = ? AND year = ?), 0) AS total_quota,
-			COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN deducted_days END), 0) AS approved_used,
-			COALESCE(SUM(CASE WHEN status = 'PENDING'  THEN deducted_days END), 0) AS pending_reserved
-		FROM leave_requests
-		WHERE user_id = ? AND charged_leave_type_id = ? AND leave_year = ?`,
-		userID, leaveTypeID, year, userID, leaveTypeID, year).Scan(&s).Error
+			COALESCE(
+				(SELECT total_quota FROM leave_balances
+				  WHERE user_id = ? AND leave_type_id = ? AND year = ?),
+				(SELECT annual_quota_days FROM leave_types WHERE id = ?),
+				0
+			) AS total_quota,
+			COALESCE(SUM(CASE WHEN lr.status = 'APPROVED' THEN lr.deducted_days END), 0) AS approved_used,
+			COALESCE(SUM(CASE WHEN lr.status = 'PENDING'  THEN lr.deducted_days END), 0) AS pending_reserved
+		FROM leave_requests lr
+		WHERE lr.user_id = ? AND lr.charged_leave_type_id = ? AND lr.leave_year = ?`,
+		userID, leaveTypeID, year, leaveTypeID, userID, leaveTypeID, year).Scan(&s).Error
 	if err != nil {
 		return BalanceSummary{}, fmt.Errorf("leave balance summary: %w", err)
 	}
@@ -143,14 +150,51 @@ type LeaveRequestRepository interface {
 	ListAll(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error)
 	ListByYear(ctx context.Context, year int) ([]models.LeaveRequest, error)
 	CancelPendingByUser(ctx context.Context, userID uuid.UUID, reason models.CancelReason, now time.Time) (int64, error)
+	MarkDuplicate(ctx context.Context, id uuid.UUID) error
+	// ListOverlapping mengambil cuti aktif rekan lain pada rentang beririsan.
+	// UserName hanya dipakai untuk tampilan admin.
+	ListOverlapping(ctx context.Context, excludeUserID uuid.UUID, start, end time.Time) ([]OverlappingLeave, error)
 	// SetTxToken menandai transaction sebagai pemanggil sah sehingga trigger
 	// bob.tx_token mengizinkan penulisan deducted_days dan leave_attachments.
 	SetTxToken(ctx context.Context) error
 }
 
+type OverlappingLeave struct {
+	UserID   uuid.UUID
+	UserName string
+}
+
+func (r *leaveRequestRepository) ListOverlapping(ctx context.Context, excludeUserID uuid.UUID, start, end time.Time) ([]OverlappingLeave, error) {
+	var out []OverlappingLeave
+	err := TxFrom(ctx, r.db).Raw(`
+		SELECT DISTINCT lr.user_id, u.name AS user_name
+		FROM leave_requests lr
+		JOIN users u ON u.id = lr.user_id
+		WHERE lr.user_id <> ?
+		  AND lr.status IN ('PENDING', 'APPROVED')
+		  AND daterange(lr.start_date, lr.end_date, '[]') && daterange(?, ?, '[]')
+		ORDER BY u.name`, excludeUserID, start, end).Scan(&out).Error
+	if err != nil {
+		return nil, fmt.Errorf("list overlapping leaves: %w", err)
+	}
+	return out, nil
+}
+
+func (r *leaveRequestRepository) MarkDuplicate(ctx context.Context, id uuid.UUID) error {
+	res := TxFrom(ctx, r.db).Model(&models.LeaveRequest{}).
+		Where("id = ?", id).
+		Update("duplicate_suspected", true)
+	if res.Error != nil {
+		return fmt.Errorf("mark duplicate: %w", res.Error)
+	}
+	return nil
+}
+
 func (r *leaveRequestRepository) SetTxToken(ctx context.Context) error {
+	// SET LOCAL tidak menerima bind parameter ($1), jadi nilainya disisipkan
+	// sebagai literal. Nilai adalah UUID yang dibuat sendiri, bukan input user.
 	token := uuid.NewString()
-	if err := TxFrom(ctx, r.db).Exec(`SET LOCAL bob.tx_token = ?`, token).Error; err != nil {
+	if err := TxFrom(ctx, r.db).Exec(`SET LOCAL bob.tx_token = '` + token + `'`).Error; err != nil {
 		return fmt.Errorf("set tx token: %w", err)
 	}
 	return nil

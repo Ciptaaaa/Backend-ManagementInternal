@@ -24,12 +24,11 @@ var (
 	ErrHolidaysNotLoaded   = &PolicyError{"HOLIDAYS_NOT_LOADED", "Data hari libur belum tersedia"}
 )
 
-type LeavePolicy struct {
-	Type LeaveTypePolicy
-}
+// LeavePolicy tidak menyimpan parameter. Seluruh kebijakan dibaca dari
+// EvaluateInput.Type agar hanya ada satu sumber nilai dan tidak mungkin
+// parameter terbaca sebagai nol (yang berarti batas nol).
+type LeavePolicy struct{}
 
-// LeaveTypePolicy adalah salinan parameter dari tabel leave_types.
-// NULL pada batas dengan surat berarti batas tersebut tidak berlaku (bukan nol).
 type LeaveTypePolicy struct {
 	Code                string
 	AnnualQuotaDays     *int
@@ -125,22 +124,18 @@ func (p LeavePolicy) Evaluate(in EvaluateInput) (*EvaluateResult, error) {
 		return nil, ErrNoWorkingDays
 	}
 
-	if err := p.validateStartDate(start, now, in.Holidays); err != nil {
+	if err := p.validateStartDate(in.Type, start, now, in.Holidays); err != nil {
 		return nil, err
 	}
 
-	streak, err := p.checkStreak(start, end, totalDays, in.HasCert, in.ConsecutiveExisting, in.Holidays)
+	streak, err := p.checkStreak(in.Type, start, end, totalDays, in.HasCert, in.ConsecutiveExisting, in.Holidays)
 	if err != nil {
 		return nil, err
 	}
 
 	deducted := 0
-	if p.Type.DeductsQuota {
-		if in.HasCert {
-			deducted = 0
-		} else {
-			deducted = totalDays
-		}
+	if in.Type.DeductsQuota && !in.HasCert {
+		deducted = totalDays
 	}
 
 	result := &EvaluateResult{
@@ -150,8 +145,8 @@ func (p LeavePolicy) Evaluate(in EvaluateInput) (*EvaluateResult, error) {
 		LeaveYear:       start.Year(),
 	}
 
-	if p.Type.AllowAttachment && p.Type.DeductsQuota {
-		due := endOfDay(now.AddDate(0, 0, p.Type.CertificateGraceDay))
+	if in.Type.AllowAttachment && in.Type.DeductsQuota {
+		due := endOfDay(now.AddDate(0, 0, in.Type.CertificateGraceDay))
 		result.CertificateDueAt = &due
 	}
 	return result, nil
@@ -167,21 +162,23 @@ func (p LeavePolicy) missingHolidayYears(start, end time.Time, h *HolidaySet) []
 	return missing
 }
 
-func (p LeavePolicy) validateStartDate(start, now time.Time, h *HolidaySet) error {
-	if p.Type.MaxAdvanceDays != nil {
-		limit := now.AddDate(0, 0, *p.Type.MaxAdvanceDays)
+func (p LeavePolicy) validateStartDate(t LeaveTypePolicy, start, now time.Time, h *HolidaySet) error {
+	// Semua perbandingan memakai tanggal (00:00), bukan jam, agar
+	// max_advance_days = 0 berarti "boleh mulai hari ini, bukan besok".
+	if t.MaxAdvanceDays != nil {
+		limit := now.AddDate(0, 0, *t.MaxAdvanceDays)
 		if start.After(limit) {
 			return ErrStartDateNotAllowed
 		}
 	}
-	if p.Type.MinNoticeDays > 0 {
-		required := nthWorkingDayAfter(now, p.Type.MinNoticeDays, h)
+	if t.MinNoticeDays > 0 {
+		required := nthWorkingDayAfter(now, t.MinNoticeDays, h)
 		if start.Before(required) {
 			return ErrMinNoticeNotMet
 		}
 		return nil
 	}
-	earliest := now.AddDate(0, 0, -p.Type.BackdateDays)
+	earliest := now.AddDate(0, 0, -t.BackdateDays)
 	if start.Before(earliest) {
 		return ErrStartDateNotAllowed
 	}
@@ -192,6 +189,7 @@ func (p LeavePolicy) validateStartDate(start, now time.Time, h *HolidaySet) erro
 // bersambung) tidak melewati batas. Pengajuan sakit > batas tanpa surat wajib
 // melampirkan surat saat submit.
 func (p LeavePolicy) checkStreak(
+	t LeaveTypePolicy,
 	start, end time.Time,
 	totalDays int,
 	hasCert bool,
@@ -208,14 +206,14 @@ func (p LeavePolicy) checkStreak(
 	}
 	streak := countUniqueDays(merged)
 
-	limit := p.Type.MaxConsecWithout
-	hasCertLimit := hasCert && p.Type.MaxConsecWith != nil
+	limit := t.MaxConsecWithout
+	hasCertLimit := hasCert && t.MaxConsecWith != nil
 	if hasCertLimit {
-		limit = *p.Type.MaxConsecWith
+		limit = *t.MaxConsecWith
 	}
 
 	if streak > limit {
-		if !hasCertLimit && p.Type.MaxConsecWith != nil {
+		if !hasCertLimit && t.MaxConsecWith != nil {
 			return streak, ErrCertificateRequired
 		}
 		return streak, ErrMaxConsecutive

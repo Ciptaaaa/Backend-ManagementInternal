@@ -49,7 +49,7 @@ type LeaveAttachment struct {
 	ReviewedAt           *time.Time              `gorm:"type:timestamptz"`
 	DeletedAt            *time.Time              `gorm:"type:timestamptz"`
 	DeletedBy            *uuid.UUID              `gorm:"type:uuid"`
-	ReplacedByAttachment *uuid.UUID              `gorm:"type:uuid"`
+	ReplacedByAttachment *uuid.UUID              `gorm:"type:uuid;column:replaced_by_attachment_id"`
 	CreatedAt            time.Time
 }
 
