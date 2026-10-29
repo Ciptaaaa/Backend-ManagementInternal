@@ -1,0 +1,131 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/cors"
+	"github.com/gofiber/fiber/v3/middleware/helmet"
+	"github.com/gofiber/fiber/v3/middleware/recover"
+
+	"github.com/Ciptaaaa/Backend-ManagementInternal/config"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/controllers"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/database/seeds"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/middleware"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/repository"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/routes"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/services"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/utils"
+)
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	if err := run(log); err != nil {
+		log.Error("startup_failed", "error", err.Error())
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	db, err := config.NewDB(cfg.DB, cfg.App.Env)
+	if err != nil {
+		return err
+	}
+
+	if os.Getenv("RUN_SEED") == "true" {
+		if err := seeds.Run(context.Background(), db, log); err != nil {
+			return fmt.Errorf("seed: %w", err)
+		}
+	}
+
+	clock := utils.NewClock()
+	tm := utils.NewTokenManager(cfg.JWT.Secret, cfg.JWT.AccessTTL)
+	repos := repository.New(db)
+
+	auditSvc := services.NewAuditService(repos.AuditLog, clock)
+	authSvc := services.NewAuthService(services.AuthDeps{
+		Users:       repos.User,
+		Tokens:      repos.RefreshToken,
+		Tx:          repos.Tx,
+		Audit:       auditSvc,
+		Clock:       clock,
+		Tokens2:     tm,
+		RefreshTTL:  cfg.JWT.RefreshTTL,
+		GraceWindow: cfg.JWT.RefreshGrace,
+		MaxAttempts: cfg.JWT.LoginMaxRetry,
+		Lockout:     cfg.JWT.LoginLockout,
+	})
+	userSvc := services.NewUserService(services.UserDeps{
+		Users:    repos.User,
+		Tokens:   repos.RefreshToken,
+		Tx:       repos.Tx,
+		Audit:    auditSvc,
+		Clock:    clock,
+		MinAdmin: cfg.App.MinActiveAdmin,
+	})
+	lookup := services.NewAuthLookup(repos.User)
+
+	authCtl := controllers.NewAuthController(authSvc, userSvc, cfg.IsProduction(), cfg.JWT.RefreshTTL)
+	userCtl := controllers.NewUserController(userSvc)
+
+	app := fiber.New(fiber.Config{
+		AppName:      "Backend-ManagementInternal",
+		ErrorHandler: middleware.ErrorHandler(log),
+		BodyLimit:    1 * 1024 * 1024,
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	})
+
+	app.Use(recover.New())
+	if cfg.IsProduction() {
+		app.Use(helmet.New())
+	}
+	app.Use(cors.New(cors.Config{
+		AllowOrigins:     cfg.CORS.AllowedOrigins,
+		AllowMethods:     []string{"GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID"},
+		AllowCredentials: true,
+	}))
+	app.Use(middleware.RequestID())
+	app.Use(middleware.Logger(log))
+
+	loginLimiter := middleware.NewIPRateLimiter(cfg.Security.RateLimitPerMinute, time.Minute)
+	refreshLimiter := middleware.NewIPRateLimiter(cfg.Security.RefreshRatePerMinute, time.Minute)
+
+	routes.Register(routes.Deps{
+		App:            app,
+		Auth:           authCtl,
+		Users:          userCtl,
+		AuthMiddleware: middleware.Auth(tm, lookup),
+		MustChange:     middleware.MustChangePassword(),
+		LoginLimiter:   middleware.LoginRateLimit(loginLimiter, clock),
+		RefreshLimiter: middleware.RateLimit(refreshLimiter, clock),
+	})
+
+	shutdown := make(chan os.Signal, 1)
+	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-shutdown
+		log.Info("shutdown_requested")
+		_ = app.ShutdownWithTimeout(10 * time.Second)
+	}()
+
+	log.Info("server_started", "env", cfg.App.Env, "port", cfg.App.Port)
+	if err := app.Listen(":" + cfg.App.Port); err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	return nil
+}
