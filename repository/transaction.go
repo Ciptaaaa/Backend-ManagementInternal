@@ -12,16 +12,27 @@ type Repos struct {
 	User         UserRepository
 	RefreshToken RefreshTokenRepository
 	AuditLog     AuditLogRepository
+	LeaveType    LeaveTypeRepository
+	LeaveBalance LeaveBalanceRepository
+	LeaveRequest LeaveRequestRepository
+	LeaveAttach  LeaveAttachmentRepository
+	Holiday      HolidayRepository
 }
 
 func New(db *gorm.DB) *Repos {
 	tx := &txManager{db: db}
+	leaveReq := &leaveRequestRepository{db: db}
 	return &Repos{
 		DB:           db,
 		Tx:           tx,
 		User:         &userRepository{db: db},
 		RefreshToken: &refreshTokenRepository{db: db},
 		AuditLog:     &auditLogRepository{db: db},
+		LeaveType:    &leaveTypeRepository{db: db},
+		LeaveBalance: &leaveBalanceRepository{db: db},
+		LeaveRequest: leaveReq,
+		LeaveAttach:  &leaveAttachmentRepository{db: db},
+		Holiday:      &holidayRepository{db: db},
 	}
 }
 
