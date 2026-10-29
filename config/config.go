@@ -16,6 +16,12 @@ type Config struct {
 	JWT      JWTConfig
 	CORS     CORSConfig
 	Security SecurityConfig
+	Storage  StorageConfig
+}
+
+type StorageConfig struct {
+	Driver   string
+	LocalDir string
 }
 
 type AppConfig struct {
@@ -91,6 +97,10 @@ func Load() (*Config, error) {
 		Security: SecurityConfig{
 			RateLimitPerMinute:   getEnvInt("RATE_LIMIT_PER_MINUTE", 5),
 			RefreshRatePerMinute: getEnvInt("REFRESH_RATE_LIMIT_PER_MINUTE", 60),
+		},
+		Storage: StorageConfig{
+			Driver:   getEnv("STORAGE_DRIVER", "local"),
+			LocalDir: getEnv("STORAGE_LOCAL_DIR", "uploads"),
 		},
 	}
 
