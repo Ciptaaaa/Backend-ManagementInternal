@@ -36,6 +36,7 @@ const (
 	AuditRefreshGraceHit      AuditAction = "REFRESH_TOKEN_GRACE_HIT"
 	AuditSessionRevoked       AuditAction = "SESSION_REVOKED"
 
+	AuditLeaveSubmitted           AuditAction = "LEAVE_SUBMITTED"
 	AuditLeaveApproved            AuditAction = "LEAVE_APPROVED"
 	AuditLeaveRejected            AuditAction = "LEAVE_REJECTED"
 	AuditLeaveCancelledByOwner    AuditAction = "LEAVE_CANCELLED_BY_OWNER"
