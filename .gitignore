@@ -5,14 +5,15 @@
 # Git
 .git
 
-# Binary hasil build lokal
-*.exe
+# Binary hasil build lokal. Pakai "/" agar hanya cocok di root repo;
+# pola tanpa "/" ikut mengabaikan folder seperti cmd/server.
+/*.exe
 *.exe~
 *.dll
 *.so
 *.dylib
-server
-main
+/server
+/main
 
 # Test dan coverage
 *.test
@@ -42,5 +43,8 @@ bin/
 # Backup lokal (tahap development)
 backups/
 
-# Dokumen lokal saja — PRD/ARCHITECTURE/RULES/AGENTS tidak masuk repo
-*md
+# Dokumen lokal saja — PRD/ARCHITECTURE/RULES/AGENTS tidak masuk repo.
+# Wajib pakai ekstensi; pola "*md" juga mengenai folder "cmd" sehingga
+# entrypoint aplikasi ikut ter-ignore.
+*.md
+*.MD
