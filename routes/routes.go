@@ -27,9 +27,11 @@ func Register(d Deps) {
 
 	api := d.App.Group("/api/v1")
 
-	// Endpoint publik. Login dibatasi per IP+email, refresh hanya per IP
-	// karena klien yang sah melakukan refresh lebih sering dari 5x/menit.
-	publicAuth := api.Group("/auth")
+	// Endpoint publik. BodyLimit global dinaikkan agar multipart tertampung,
+	// jadi endpoint JSON kecil diberi batas sendiri SEBELUM rate limiter:
+	// penyerang tanpa autentikasi tidak bisa mengirim body besar berulang kali
+	// hanya untuk menghabiskan memori.
+	publicAuth := api.Group("/auth", middleware.BodyLimit(middleware.MaxAuthBodyBytes))
 	publicAuth.Post("/login", d.LoginLimiter, d.Auth.Login)
 	publicAuth.Post("/refresh", d.RefreshLimiter, d.Auth.Refresh)
 

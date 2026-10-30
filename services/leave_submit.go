@@ -146,7 +146,9 @@ func (s *LeaveService) Submit(ctx context.Context, in SubmitInput) (*models.Leav
 			FileName: in.Certificate.FileName,
 			MimeType: in.Certificate.MimeType,
 			Data:     in.Certificate.Data,
-			Folder:   fmt.Sprintf("%s/sick-notes/%s", in.UserID, requestID),
+			Folder: storage.AttachmentFolder(
+				s.env, in.UserID, storage.FolderSickNotes, requestID,
+			),
 		})
 		if err != nil {
 			return nil, storageError(err)
@@ -236,6 +238,11 @@ func (s *LeaveService) Submit(ctx context.Context, in SubmitInput) (*models.Leav
 
 		if err := s.leaveReqs.Create(ctx, lr); err != nil {
 			if errors.Is(err, repository.ErrOverlap) {
+				// Pesan menyebut pengajuan yang bentrok agar karyawan tahu
+				// mana yang harus dibatalkan, bukan sekadar "beririsan".
+				if msg, ok := s.describeOverlap(ctx, in.UserID, in.StartDate, in.EndDate); ok {
+					return apperror.Conflict("LEAVE_OVERLAP", msg)
+				}
 				return apperror.Conflict("LEAVE_OVERLAP",
 					"Tanggal beririsan dengan pengajuan cuti lain yang masih aktif")
 			}
@@ -303,6 +310,46 @@ func (s *LeaveService) detectDuplicate(ctx context.Context, sha string, userID, 
 		return false, nil
 	}
 	return s.attach.HasOtherActiveHash(ctx, sha, requestID)
+}
+
+// describeOverlap menyusun pesan yang menyebut rentang pengajuan yang bentrok.
+func (s *LeaveService) describeOverlap(ctx context.Context, userID uuid.UUID, start, end time.Time) (string, bool) {
+	actives, err := s.leaveReqs.FindActiveByUser(ctx, userID)
+	if err != nil {
+		return "", false
+	}
+	startDay := day(start)
+	endDay := day(end)
+	for _, lr := range actives {
+		otherStart := day(lr.StartDate.In(s.loc))
+		otherEnd := day(lr.EndDate.In(s.loc))
+		// Dua rentang beririsan bila start salah satu <= end yang lain.
+		if !startDay.After(otherEnd) && !otherStart.After(endDay) {
+			return fmt.Sprintf(
+				"Tanggal beririsan dengan pengajuan cuti %s s/d %s yang masih %s",
+				otherStart.Format("02-01-2006"),
+				otherEnd.Format("02-01-2006"),
+				statusLabel(lr.Status),
+			), true
+		}
+	}
+	return "", false
+}
+
+// statusLabel memberi label Bahasa Indonesia agar pesan error konsisten.
+func statusLabel(s models.RequestStatus) string {
+	switch s {
+	case models.StatusPending:
+		return "menunggu persetujuan"
+	case models.StatusApproved:
+		return "disetujui"
+	case models.StatusRejected:
+		return "ditolak"
+	case models.StatusCancelled:
+		return "dibatalkan"
+	default:
+		return string(s)
+	}
 }
 
 func holidayNotLoadedError(years []int) error {

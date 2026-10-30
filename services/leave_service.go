@@ -21,6 +21,7 @@ type LeaveService struct {
 	clock      Clock
 	files      storage.FileStorage
 	loc        *time.Location
+	env        string
 }
 
 type LeaveDeps struct {
@@ -34,6 +35,8 @@ type LeaveDeps struct {
 	Clock      Clock
 	Files      storage.FileStorage
 	Location   *time.Location
+	// Env dipakai sebagai prefix folder penyimpanan (development/staging/production).
+	Env string
 }
 
 func NewLeaveService(d LeaveDeps) *LeaveService {
@@ -48,6 +51,7 @@ func NewLeaveService(d LeaveDeps) *LeaveService {
 		clock:      d.Clock,
 		files:      d.Files,
 		loc:        d.Location,
+		env:        d.Env,
 	}
 }
 
