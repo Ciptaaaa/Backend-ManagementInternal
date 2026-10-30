@@ -31,6 +31,12 @@ func openDB(t *testing.T) *gorm.DB {
 
 	dsn := os.Getenv("TEST_DB_URL")
 	if dsn == "" {
+		// Di CI, test yang skip diam-diam membuat pipeline hijau tanpa
+		// benar-benar menguji constraint/trigger. TEST_DB_REQUIRED=1
+		// memaksa kegagalan agar kelalaian konfigurasi terlihat.
+		if os.Getenv("TEST_DB_REQUIRED") == "1" {
+			t.Fatal("TEST_DB_REQUIRED=1 tetapi TEST_DB_URL tidak diset")
+		}
 		t.Skip("TEST_DB_URL tidak diset; integration test dilewati")
 	}
 
@@ -334,8 +340,14 @@ func TestStatusTransition_ConditionalUpdateOnlyOnce(t *testing.T) {
 	})
 }
 
-// Konkurensi: dua update bersamaan pada baris yang sama hanya satu berhasil.
-func TestConcurrentUpdates_SerializedByRowLock(t *testing.T) {
+// Regresi approve ganda: 8 update bersamaan dengan syarat `status='PENDING'`
+// hanya boleh menghasilkan satu sukses. Yang diuji adalah jaminan kondisional
+// (bukan row lock eksplisit), karena itulah yang dipakai service.
+//
+// Test ini sengaja tidak memakai inTx karena goroutine konkuren butuh koneksi
+// terpisah, jadi pembersihan dilakukan lewat t.Cleanup agar data uji tetap
+// terhapus walaupun test gagal di tengah jalan.
+func TestConcurrentConditionalUpdate_OnlyOneSucceeds(t *testing.T) {
 	db := openDB(t)
 	ctx := context.Background()
 
@@ -345,10 +357,20 @@ func TestConcurrentUpdates_SerializedByRowLock(t *testing.T) {
 	insertLeave(t, db, reqID, f.userA, f.annualID, f.annualID,
 		fmt.Sprintf("%d-12-07", year), fmt.Sprintf("%d-12-08", year), 2, 2, "PENDING")
 
-	type result struct{ affected int64 }
-	results := make(chan result, 8)
+	t.Cleanup(func() {
+		_ = db.Exec(`DELETE FROM leave_attachments WHERE leave_request_id = ?`, reqID).Error
+		_ = db.Exec(`DELETE FROM leave_requests WHERE user_id = ?`, f.userA).Error
+		_ = db.Exec(`DELETE FROM leave_balances WHERE user_id = ?`, f.userA).Error
+		_ = db.Exec(`DELETE FROM holidays WHERE name = 'Uji Libur'`).Error
+		_ = db.Exec(`DELETE FROM leave_types WHERE id IN (?, ?)`, f.annualID, f.sickID).Error
+		_ = db.Exec(`DELETE FROM users WHERE id IN (?, ?, ?)`, f.userA, f.userB, f.adminID).Error
+	})
 
-	for i := 0; i < 8; i++ {
+	const workers = 8
+	type result struct{ affected int64 }
+	results := make(chan result, workers)
+
+	for i := 0; i < workers; i++ {
 		go func() {
 			res := db.WithContext(ctx).Exec(
 				`UPDATE leave_requests SET status='APPROVED' WHERE id = ? AND status='PENDING'`, reqID)
@@ -361,7 +383,7 @@ func TestConcurrentUpdates_SerializedByRowLock(t *testing.T) {
 	}
 
 	var successes int
-	for i := 0; i < 8; i++ {
+	for i := 0; i < workers; i++ {
 		r := <-results
 		require.NotEqual(t, int64(-1), r.affected, "update tidak boleh error")
 		if r.affected == 1 {
@@ -370,10 +392,7 @@ func TestConcurrentUpdates_SerializedByRowLock(t *testing.T) {
 	}
 	require.Equal(t, 1, successes, "hanya satu update yang boleh berhasil")
 
-	// Bersihkan data uji (bukan dalam transaksi agar goroutine melihat baris).
-	require.NoError(t, db.Exec(`DELETE FROM leave_requests WHERE id = ?`, reqID).Error)
-	require.NoError(t, db.Exec(`DELETE FROM leave_balances WHERE user_id = ?`, f.userA).Error)
-	require.NoError(t, db.Exec(`DELETE FROM holidays WHERE name = 'Uji Libur'`).Error)
-	require.NoError(t, db.Exec(`DELETE FROM leave_types WHERE id IN (?, ?)`, f.annualID, f.sickID).Error)
-	require.NoError(t, db.Exec(`DELETE FROM users WHERE id IN (?, ?, ?)`, f.userA, f.userB, f.adminID).Error)
+	var finalStatus string
+	require.NoError(t, db.Raw(`SELECT status FROM leave_requests WHERE id = ?`, reqID).Scan(&finalStatus).Error)
+	require.Equal(t, "APPROVED", finalStatus, "status akhir harus APPROVED, bukan nilai lain")
 }

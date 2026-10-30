@@ -62,6 +62,23 @@ func (l *LocalStorage) resolve(publicID string) (string, error) {
 	return fullAbs, nil
 }
 
+// openRoot membuka baseDir sebagai os.Root sehingga operasi file tidak bisa
+// keluar dari direktori itu, termasuk lewat symlink. Pertahanan ini berlapis
+// dengan validasi string di resolve().
+func (l *LocalStorage) openRoot() (*os.Root, error) {
+	root, err := os.OpenRoot(l.baseDir)
+	if err != nil {
+		return nil, describe(err)
+	}
+	return root, nil
+}
+
+// toRootPath mengubah PublicID yang sudah divalidasi menjadi path relatif
+// terhadap baseDir (selalu memakai pemisah "/" sesuai konvensi os.Root).
+func toRootPath(publicID string) string {
+	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(publicID)))
+}
+
 func (l *LocalStorage) Upload(ctx context.Context, in UploadInput) (UploadResult, error) {
 	img, err := ValidateImage(in.Data)
 	if err != nil {
@@ -70,14 +87,23 @@ func (l *LocalStorage) Upload(ctx context.Context, in UploadInput) (UploadResult
 
 	name := uuid.NewString() + extension(img.MimeType)
 	rel := path.Join(in.Folder, name)
-	full, err := l.resolve(rel)
+	if _, err := l.resolve(rel); err != nil {
+		return UploadResult{}, err
+	}
+
+	root, err := l.openRoot()
 	if err != nil {
 		return UploadResult{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
-		return UploadResult{}, describe(err)
+	defer root.Close()
+
+	clean := toRootPath(rel)
+	if dir := path.Dir(clean); dir != "." {
+		if err := root.MkdirAll(dir, 0o750); err != nil {
+			return UploadResult{}, describe(err)
+		}
 	}
-	if err := os.WriteFile(full, in.Data, 0o600); err != nil {
+	if err := root.WriteFile(clean, in.Data, 0o600); err != nil {
 		return UploadResult{}, describe(err)
 	}
 
@@ -93,32 +119,65 @@ func (l *LocalStorage) Upload(ctx context.Context, in UploadInput) (UploadResult
 }
 
 func (l *LocalStorage) Open(ctx context.Context, ref FileRef) (io.ReadCloser, FileMeta, error) {
-	full, err := l.resolve(ref.PublicID)
+	if _, err := l.resolve(ref.PublicID); err != nil {
+		return nil, FileMeta{}, err
+	}
+
+	root, err := l.openRoot()
 	if err != nil {
 		return nil, FileMeta{}, err
 	}
-	f, err := os.Open(full)
+
+	clean := toRootPath(ref.PublicID)
+	f, err := root.Open(clean)
 	if err != nil {
+		root.Close()
 		return nil, FileMeta{}, describe(err)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
+		root.Close()
 		return nil, FileMeta{}, describe(err)
 	}
 	if info.IsDir() {
 		f.Close()
+		root.Close()
 		return nil, FileMeta{}, ErrInvalidPublicID
 	}
-	return f, FileMeta{MimeType: mimeFromExt(full), Size: info.Size()}, nil
+	// root harus hidup selama file dibaca.
+	return &rootedFile{File: f, root: root}, FileMeta{
+		MimeType: mimeFromExt(clean), Size: info.Size(),
+	}, nil
+}
+
+// rootedFile menutup os.Root bersama file descriptor-nya.
+type rootedFile struct {
+	*os.File
+	root *os.Root
+}
+
+func (r *rootedFile) Close() error {
+	errFile := r.File.Close()
+	errRoot := r.root.Close()
+	if errFile != nil {
+		return errFile
+	}
+	return errRoot
 }
 
 func (l *LocalStorage) Delete(ctx context.Context, ref FileRef) error {
-	full, err := l.resolve(ref.PublicID)
+	if _, err := l.resolve(ref.PublicID); err != nil {
+		return err
+	}
+
+	root, err := l.openRoot()
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+	defer root.Close()
+
+	if err := root.Remove(toRootPath(ref.PublicID)); err != nil && !os.IsNotExist(err) {
 		return describe(err)
 	}
 	return nil
