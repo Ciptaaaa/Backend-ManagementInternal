@@ -17,6 +17,7 @@ type Repos struct {
 	LeaveRequest LeaveRequestRepository
 	LeaveAttach  LeaveAttachmentRepository
 	Holiday      HolidayRepository
+	HolidayAdmin HolidayAdminRepository
 }
 
 func New(db *gorm.DB) *Repos {
@@ -33,11 +34,10 @@ func New(db *gorm.DB) *Repos {
 		LeaveRequest: leaveReq,
 		LeaveAttach:  &leaveAttachmentRepository{db: db},
 		Holiday:      &holidayRepository{db: db},
+		HolidayAdmin: &holidayAdminRepository{db: db},
 	}
 }
 
-// TxManager menjalankan beberapa repository dalam satu transaction.
-// Repository memakai DB() sehingga otomatis ikut transaction aktif.
 type TxManager interface {
 	WithTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
