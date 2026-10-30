@@ -106,8 +106,14 @@ func run(log *slog.Logger) error {
 	leaveCtl := controllers.NewLeaveController(leaveSvc, loc)
 
 	app := fiber.New(fiber.Config{
-		AppName:      "Backend-ManagementInternal",
-		ErrorHandler: middleware.ErrorHandler(log),
+		// Proxy tepercaya harus didaftarkan eksplisit. Tanpa allowlist,
+		// c.IP() memakai alamat koneksi TCP sehingga X-Forwarded-For dari
+		// klien tidak bisa dipalsukan untuk melewati rate limit.
+		TrustProxy:       len(cfg.App.TrustedProxies) > 0,
+		TrustProxyConfig: fiber.TrustProxyConfig{Proxies: cfg.App.TrustedProxies},
+		ProxyHeader:      fiber.HeaderXForwardedFor,
+		AppName:          "Backend-ManagementInternal",
+		ErrorHandler:     middleware.ErrorHandler(log),
 		// BodyLimit bersifat global di Fiber v3; angka ini diturunkan dari
 		// batas upload agar multipart 5 MB tidak ditolak sebelum validasi.
 		BodyLimit:    controllers.RequestBodyLimit,
@@ -129,8 +135,10 @@ func run(log *slog.Logger) error {
 	app.Use(middleware.RequestID())
 	app.Use(middleware.Logger(log))
 
-	loginLimiter := middleware.NewIPRateLimiter(cfg.Security.RateLimitPerMinute, time.Minute)
-	refreshLimiter := middleware.NewIPRateLimiter(cfg.Security.RefreshRatePerMinute, time.Minute)
+	loginLimiter := middleware.NewIPRateLimiterWithCapacity(
+		cfg.Security.RateLimitPerMinute, time.Minute, cfg.Security.RateLimitMaxKeys)
+	refreshLimiter := middleware.NewIPRateLimiterWithCapacity(
+		cfg.Security.RefreshRatePerMinute, time.Minute, cfg.Security.RateLimitMaxKeys)
 
 	routes.Register(routes.Deps{
 		App:            app,
