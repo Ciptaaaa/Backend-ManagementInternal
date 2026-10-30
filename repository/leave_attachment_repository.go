@@ -15,7 +15,7 @@ type LeaveAttachmentRepository interface {
 	Create(ctx context.Context, a *models.LeaveAttachment) error
 	FindActiveByRequest(ctx context.Context, leaveRequestID uuid.UUID) (*models.LeaveAttachment, error)
 	FindActiveByID(ctx context.Context, leaveRequestID, attachmentID uuid.UUID) (*models.LeaveAttachment, error)
-	SoftDeleteActive(ctx context.Context, leaveRequestID, actorID, replacedBy uuid.UUID) (int64, error)
+	SoftDeleteActive(ctx context.Context, attachmentID, actorID, replacedBy uuid.UUID) (int64, error)
 	MarkReviewed(ctx context.Context, id uuid.UUID, status models.CertificateReviewStatus, note string, reviewerID uuid.UUID) error
 	// HasOtherActiveHash mencari surat aktif lain dengan hash sama pada pengajuan
 	// yang pengajuannya masih berjalan.
@@ -60,16 +60,21 @@ func (r *leaveAttachmentRepository) FindActiveByID(ctx context.Context, leaveReq
 	return &a, nil
 }
 
-func (r *leaveAttachmentRepository) SoftDeleteActive(ctx context.Context, leaveRequestID, actorID, replacedBy uuid.UUID) (int64, error) {
+// SoftDeleteActive menandai SATU baris surat sebagai terhapus.
+//
+// Sebelumnya filter memakai leave_request_id saja sehingga dua request replace
+// bersamaan bisa saling menghapus baris yang baru saja dibuat (file yatim dan
+// surat baru hilang). Filter memakai id baris yang dibaca di dalam transaksi.
+func (r *leaveAttachmentRepository) SoftDeleteActive(ctx context.Context, attachmentID, actorID, replacedBy uuid.UUID) (int64, error) {
 	res := TxFrom(ctx, r.db).Model(&models.LeaveAttachment{}).
-		Where("leave_request_id = ? AND deleted_at IS NULL", leaveRequestID).
+		Where("id = ? AND deleted_at IS NULL", attachmentID).
 		Updates(map[string]any{
 			"deleted_at":                gorm.Expr("now()"),
 			"deleted_by":                actorID,
 			"replaced_by_attachment_id": replacedBy,
 		})
 	if res.Error != nil {
-		return 0, fmt.Errorf("soft delete attachments: %w", res.Error)
+		return 0, fmt.Errorf("soft delete attachment: %w", res.Error)
 	}
 	return res.RowsAffected, nil
 }

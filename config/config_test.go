@@ -30,6 +30,9 @@ func baseEnv(t *testing.T, extra map[string]string) {
 		"LOGIN_MAX_ATTEMPTS":    "10",
 		"RATE_LIMIT_PER_MINUTE": "5",
 		"MIN_ACTIVE_ADMINS":     "2",
+		// Provider hari libur wajib punya API key; test menyetel nilai dummy.
+		"HOLIDAY_PROVIDER": "apiindonesia",
+		"HOLIDAY_API_KEY":  "aip_live_dummy_for_test",
 	}
 	for k, v := range defaults {
 		t.Setenv(k, v)
@@ -235,4 +238,34 @@ func TestLoad_ReportsAllProblemsAtOnce(t *testing.T) {
 	assert.Contains(t, msg, "JWT_ACCESS_TTL")
 	assert.Contains(t, msg, "DB_SSLMODE")
 	assert.Contains(t, msg, "APP_ENV")
+}
+
+// Provider hari libur wajib punya API key; tanpa key, sinkronisasi akan
+// gagal saat dijalankan sehingga lebih baik gagal saat start.
+func TestLoad_RejectsAPIProviderWithoutKey(t *testing.T) {
+	baseEnv(t, map[string]string{"HOLIDAY_API_KEY": ""})
+
+	_, err := config.Load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "HOLIDAY_API_KEY")
+}
+
+// Provider 'none' dipakai instalasi yang mengisi hari libur manual.
+func TestLoad_AcceptsProviderNoneWithoutKey(t *testing.T) {
+	baseEnv(t, map[string]string{
+		"HOLIDAY_PROVIDER": "none",
+		"HOLIDAY_API_KEY":  "",
+	})
+
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "none", cfg.Holiday.Provider)
+}
+
+func TestLoad_RejectsUnknownHolidayProvider(t *testing.T) {
+	baseEnv(t, map[string]string{"HOLIDAY_PROVIDER": "holidayapi-docker"})
+
+	_, err := config.Load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "HOLIDAY_PROVIDER")
 }

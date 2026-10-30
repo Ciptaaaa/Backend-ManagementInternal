@@ -128,6 +128,7 @@ func (s *UserService) Create(ctx context.Context, in CreateUserInput) (*models.U
 }
 
 func (s *UserService) Update(ctx context.Context, id uuid.UUID, in UpdateUserInput) (*models.User, error) {
+	var demotingLastAdmin bool
 	user, err := s.users.FindByID(ctx, id)
 	if err != nil {
 		return nil, notFoundOr(err, "User tidak ditemukan")
@@ -145,9 +146,9 @@ func (s *UserService) Update(ctx context.Context, id uuid.UUID, in UpdateUserInp
 			}})
 		}
 		if user.Role == models.RoleAdmin && *in.Role != models.RoleAdmin {
-			if err := s.ensureAdminRemains(ctx, user.ID); err != nil {
-				return nil, err
-			}
+			// Dicek ulang di dalam transaksi (lihat WithTx di bawah) agar
+			// advisory lock benar-benar menahan perubahan bersamaan.
+			demotingLastAdmin = true
 		}
 		user.Role = *in.Role
 	}
@@ -166,6 +167,11 @@ func (s *UserService) Update(ctx context.Context, id uuid.UUID, in UpdateUserInp
 	user.UpdatedAt = s.clock.Now()
 
 	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
+		if demotingLastAdmin {
+			if err := s.ensureAdminRemains(ctx, user.ID); err != nil {
+				return err
+			}
+		}
 		if err := s.users.Update(ctx, user); err != nil {
 			return err
 		}
@@ -195,11 +201,9 @@ func (s *UserService) SetActive(ctx context.Context, id uuid.UUID, active bool, 
 	if user.IsActive == active {
 		return nil
 	}
-	if !active && user.Role == models.RoleAdmin {
-		if err := s.ensureAdminRemains(ctx, user.ID); err != nil {
-			return err
-		}
-	}
+	// Dicek ulang di dalam transaksi agar advisory lock menahan perubahan
+	// bersamaan (dua admin menonaktifkan admin terakhir sekaligus).
+	checkAdmin := !active && user.Role == models.RoleAdmin
 
 	now := s.clock.Now()
 	action := models.AuditUserDeactivated
@@ -208,6 +212,11 @@ func (s *UserService) SetActive(ctx context.Context, id uuid.UUID, active bool, 
 	}
 
 	return s.tx.WithTx(ctx, func(ctx context.Context) error {
+		if checkAdmin {
+			if err := s.ensureAdminRemains(ctx, user.ID); err != nil {
+				return err
+			}
+		}
 		if err := s.users.SetActive(ctx, id, active); err != nil {
 			return err
 		}
@@ -285,7 +294,18 @@ func (s *UserService) ListUsers(ctx context.Context, q dto.UserListQuery) ([]mod
 	})
 }
 
+// ensureAdminRemains memastikan masih ada cukup admin aktif setelah perubahan.
+//
+// Count dilakukan di dalam transaksi dengan advisory lock per role agar dua
+// admin yang menonaktifkan/menurunkan role admin terakhir secara bersamaan
+// tidak sama-sama lolos (keduanya membaca count yang sama), yang akan membuat
+// sistem kehilangan seluruh admin aktif.
 func (s *UserService) ensureAdminRemains(ctx context.Context, excludeID uuid.UUID) error {
+	// Lock global untuk perubahan role/status admin. Konstanta dipilih
+	// sembarang namun tetap (stabil antar proses).
+	if err := s.users.LockRoleChanges(ctx); err != nil {
+		return err
+	}
 	count, err := s.users.CountActiveAdmins(ctx, &excludeID)
 	if err != nil {
 		return err

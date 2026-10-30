@@ -28,6 +28,9 @@ type UserRepository interface {
 	FindByEmail(ctx context.Context, email string) (*models.User, error)
 	List(ctx context.Context, f ListUsersFilter) ([]models.User, int64, error)
 	CountActiveAdmins(ctx context.Context, excludeID *uuid.UUID) (int64, error)
+	// LockRoleChanges menahan perubahan role/status admin secara global
+	// selama transaksi agar pengecekan MIN_ACTIVE_ADMINS tidak balapan.
+	LockRoleChanges(ctx context.Context) error
 	SetActive(ctx context.Context, id uuid.UUID, active bool) error
 }
 
@@ -122,6 +125,16 @@ func (r *userRepository) SetActive(ctx context.Context, id uuid.UUID, active boo
 	}
 	if res.RowsAffected == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// LockRoleChanges memakai advisory lock transaksi (otomatis dilepas saat
+// COMMIT/ROLLBACK). Angka kunci bersifat tetap dan tidak boleh bentrok dengan
+// advisory lock lain di aplikasi ini.
+func (r *userRepository) LockRoleChanges(ctx context.Context) error {
+	if err := TxFrom(ctx, r.db).Exec(`SELECT pg_advisory_xact_lock(920001)`).Error; err != nil {
+		return fmt.Errorf("lock role changes: %w", err)
 	}
 	return nil
 }
