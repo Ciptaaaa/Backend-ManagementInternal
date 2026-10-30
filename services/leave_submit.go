@@ -146,7 +146,9 @@ func (s *LeaveService) Submit(ctx context.Context, in SubmitInput) (*models.Leav
 			FileName: in.Certificate.FileName,
 			MimeType: in.Certificate.MimeType,
 			Data:     in.Certificate.Data,
-			Folder:   fmt.Sprintf("%s/sick-notes/%s", in.UserID, requestID),
+			Folder: storage.AttachmentFolder(
+				s.env, in.UserID, storage.FolderSickNotes, requestID,
+			),
 		})
 		if err != nil {
 			return nil, storageError(err)

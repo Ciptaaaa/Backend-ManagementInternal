@@ -99,6 +99,7 @@ func run(log *slog.Logger) error {
 		Clock:      clock,
 		Files:      fileStore,
 		Location:   loc,
+		Env:        cfg.App.Env,
 	})
 
 	authCtl := controllers.NewAuthController(authSvc, userSvc, cfg.IsProduction(), cfg.JWT.RefreshTTL)
