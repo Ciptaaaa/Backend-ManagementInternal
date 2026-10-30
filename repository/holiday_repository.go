@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -20,9 +21,18 @@ func (r *holidayRepository) ListActiveByYears(ctx context.Context, years []int) 
 	if len(years) == 0 {
 		return nil, nil
 	}
+
+	parts := make([]string, 0, len(years))
+	args := make([]any, 0, len(years)*2)
+	for _, y := range years {
+		parts = append(parts, "(date >= ? AND date < ?)")
+		args = append(args, fmt.Sprintf("%d-01-01", y), fmt.Sprintf("%d-01-01", y+1))
+	}
+
 	var out []models.Holiday
 	err := TxFrom(ctx, r.db).
-		Where("is_active = ? AND EXTRACT(YEAR FROM date) IN ?", true, years).
+		Where("is_active = ?", true).
+		Where("("+strings.Join(parts, " OR ")+")", args...).
 		Order("date").
 		Find(&out).Error
 	if err != nil {
