@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 
@@ -236,7 +237,10 @@ func (s *LeaveService) ReviewCertificate(ctx context.Context, in ReviewCertifica
 
 		if result.IsNegative && !in.ConfirmNegativeBalance {
 			return apperror.Conflict("NEGATIVE_BALANCE_CONFIRMATION_REQUIRED",
-				"Penilaian ini membuat saldo cuti minus. Konfirmasi diperlukan.")
+				"Penilaian ini membuat saldo cuti minus. Konfirmasi diperlukan.").
+				WithDetails([]apperror.FieldError{
+					{Field: "remaining_after", Message: fmt.Sprintf("%d", remaining)},
+				})
 		}
 
 		if err := s.audit.Record(ctx, AuditInput{
