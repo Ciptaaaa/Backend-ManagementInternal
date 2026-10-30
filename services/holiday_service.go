@@ -16,7 +16,7 @@ import (
 
 // HolidayService menyinkronkan hari libur dari provider dan mengelola override
 // admin. Provider HANYA dipanggil dari sini, dan service ini hanya dipanggil
-// job terjadwal atau endpoint admin â€” tidak pernah dari request pengguna.
+// job terjadwal atau endpoint admin — tidak pernah dari request pengguna.
 type HolidayService struct {
 	admin        repository.HolidayAdminRepository
 	reader       repository.HolidayRepository
