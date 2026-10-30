@@ -38,6 +38,7 @@ func (f *fakeUserRepo) List(context.Context, repository.ListUsersFilter) ([]mode
 	return nil, 0, nil
 }
 func (f *fakeUserRepo) CountActiveAdmins(context.Context, *uuid.UUID) (int64, error) { return 2, nil }
+func (f *fakeUserRepo) LockRoleChanges(context.Context) error                        { return nil }
 func (f *fakeUserRepo) SetActive(context.Context, uuid.UUID, bool) error             { return nil }
 
 type fakeTokenRepo struct {

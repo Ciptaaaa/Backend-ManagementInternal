@@ -314,7 +314,10 @@ func (h *LeaveController) decide(c fiber.Ctx, approve bool) error {
 			return apperror.Validation([]apperror.FieldError{{Field: "body", Message: "Format JSON tidak valid"}})
 		}
 	}
-	in := services.DecideInput{AdminID: actor.ID, LeaveID: id, Note: req.Note}
+	in := services.DecideInput{
+		AdminID: actor.ID, LeaveID: id, Note: req.Note,
+		ConfirmNegativeBalance: req.ConfirmNegativeBalance,
+	}
 
 	var lr *models.LeaveRequest
 	if approve {

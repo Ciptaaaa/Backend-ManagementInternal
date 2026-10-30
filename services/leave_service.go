@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Ciptaaaa/Backend-ManagementInternal/models"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/repository"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/storage"
 )
@@ -61,7 +62,7 @@ type LeaveTypeView struct {
 	Name                string    `json:"name"`
 	AnnualQuotaDays     *int      `json:"annual_quota_days"`
 	AllowCertificate    bool      `json:"allow_certificate"`
-	DeductFromOthers    bool      `json:"deducts_quota"`
+	DeductsQuota        bool      `json:"deducts_quota"`
 	MinNoticeDays       int       `json:"min_notice_days"`
 	MaxConsecWithout    int       `json:"max_consecutive_days_without_certificate"`
 	MaxConsecWith       *int      `json:"max_consecutive_days_with_certificate"`
@@ -77,12 +78,13 @@ func (s *LeaveService) ListLeaveTypes(ctx context.Context) ([]LeaveTypeView, err
 	for i := range rows {
 		lt := rows[i]
 		out = append(out, LeaveTypeView{
-			ID:                  lt.ID,
-			Code:                lt.Code,
-			Name:                lt.Name,
-			AnnualQuotaDays:     lt.AnnualQuotaDays,
-			AllowCertificate:    lt.AttachmentPolicy != "NONE",
-			DeductFromOthers:    lt.DeductPolicy != "NONE",
+			ID:               lt.ID,
+			Code:             lt.Code,
+			Name:             lt.Name,
+			AnnualQuotaDays:  lt.AnnualQuotaDays,
+			AllowCertificate: lt.AttachmentPolicy == models.AttachmentOptional,
+			DeductsQuota: lt.DeductPolicy == models.DeductAlways ||
+				lt.DeductPolicy == models.DeductUnlessCertificate,
 			MinNoticeDays:       lt.MinNoticeDays,
 			MaxConsecWithout:    lt.MaxConsecWithout,
 			MaxConsecWith:       lt.MaxConsecWith,

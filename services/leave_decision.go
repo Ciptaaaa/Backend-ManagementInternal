@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -17,6 +18,10 @@ type DecideInput struct {
 	AdminID uuid.UUID
 	LeaveID uuid.UUID
 	Note    string
+	// ConfirmNegativeBalance wajib true bila approve akan membuat saldo minus.
+	// Tanpa ini, admin bisa menyetujui lebih banyak cuti daripada kuota
+	// tanpa peringatan (PRD 5.4).
+	ConfirmNegativeBalance bool
 }
 
 type CancelInput struct {
@@ -33,8 +38,10 @@ type AdminCancelInput struct {
 	Reason  string
 }
 
-// Approve memindahkan pengajuan PENDING ke APPROVED. Saldo tidak disentuh
-// karena dihitung dari status dan deducted_days.
+// Approve memindahkan pengajuan PENDING ke APPROVED. Saldo tidak dihitung ulang
+// (PENDING -> APPROVED hanya memindahkan jumlah antar kolom), tetapi sisa
+// kuota TETAP diperiksa: pengajuan bisa ditahan saat kondisi kuota berbeda, dan
+// admin tidak boleh menyetujui sampai saldo minus tanpa konfirmasi (PRD 5.4).
 func (s *LeaveService) Approve(ctx context.Context, in DecideInput) (*models.LeaveRequest, error) {
 	lr, err := s.leaveReqs.FindByID(ctx, in.LeaveID)
 	if err != nil {
@@ -60,6 +67,33 @@ func (s *LeaveService) Approve(ctx context.Context, in DecideInput) (*models.Lea
 			return apperror.Conflict("INVALID_STATUS_TRANSITION",
 				"Pengajuan sudah diproses admin lain")
 		}
+
+		// Periksa sisa kuota setelah status berubah. UpdateStatus sudah
+		// memegang baris leave_requests, dan Summary membaca baris yang sama
+		// di dalam transaksi ini sehingga nilainya konsisten.
+		summary, err := s.balances.Summary(ctx, lr.UserID, lr.ChargedLeaveTypeID, lr.LeaveYear)
+		if err != nil {
+			return err
+		}
+		if remaining := summary.Remaining(); remaining < 0 {
+			if !in.ConfirmNegativeBalance {
+				return apperror.Conflict("NEGATIVE_BALANCE_CONFIRMATION_REQUIRED",
+					"Persetujuan ini membuat saldo cuti minus. Konfirmasi diperlukan.").
+					WithDetails([]apperror.FieldError{
+						{Field: "remaining_after", Message: fmt.Sprintf("%d", remaining)},
+					})
+			}
+			if err := s.audit.Record(ctx, AuditInput{
+				ActorID:    &in.AdminID,
+				Action:     models.AuditNegativeBalanceConfirmed,
+				EntityType: "leave_request",
+				EntityID:   &lr.ID,
+				Metadata:   map[string]any{"remaining": remaining, "source": "approve"},
+			}); err != nil {
+				return err
+			}
+		}
+
 		return s.audit.Record(ctx, AuditInput{
 			ActorID:    &in.AdminID,
 			Action:     models.AuditLeaveApproved,

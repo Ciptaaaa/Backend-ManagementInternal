@@ -13,9 +13,9 @@ type Deps struct {
 	Auth           *controllers.AuthController
 	Users          *controllers.UserController
 	Leave          *controllers.LeaveController
+	Holiday        *controllers.HolidayController
 	AuthMiddleware fiber.Handler
 	MustChange     fiber.Handler
-	// LoginLimiter: kunci IP+email. RefreshLimiter: kunci IP.
 	LoginLimiter   fiber.Handler
 	RefreshLimiter fiber.Handler
 }
@@ -26,11 +26,6 @@ func Register(d Deps) {
 	})
 
 	api := d.App.Group("/api/v1")
-
-	// Endpoint publik. BodyLimit global dinaikkan agar multipart tertampung,
-	// jadi endpoint JSON kecil diberi batas sendiri SEBELUM rate limiter:
-	// penyerang tanpa autentikasi tidak bisa mengirim body besar berulang kali
-	// hanya untuk menghabiskan memori.
 	publicAuth := api.Group("/auth", middleware.BodyLimit(middleware.MaxAuthBodyBytes))
 	publicAuth.Post("/login", d.LoginLimiter, d.Auth.Login)
 	publicAuth.Post("/refresh", d.RefreshLimiter, d.Auth.Refresh)
@@ -52,6 +47,7 @@ func Register(d Deps) {
 	admin.Post("/:id/reset-password", d.Users.ResetPassword)
 
 	registerLeaveRoutes(api, d)
+	registerHolidayRoutes(api, d)
 }
 
 func registerLeaveRoutes(api fiber.Router, d Deps) {
@@ -73,4 +69,22 @@ func registerLeaveRoutes(api fiber.Router, d Deps) {
 	adminLeave.Patch("/requests/:id/reject", d.Leave.AdminReject)
 	adminLeave.Patch("/requests/:id/cancel", d.Leave.AdminCancel)
 	adminLeave.Patch("/requests/:id/certificates/:attachmentId/review", d.Leave.AdminReviewCertificate)
+}
+
+func registerHolidayRoutes(api fiber.Router, d Deps) {
+	// Daftar hari libur bisa dilihat semua user terautentikasi.
+	authed := api.Group("/holidays", d.AuthMiddleware, d.MustChange)
+	authed.Get("/", d.Holiday.List)
+
+	// Operasi admin: sinkronisasi, CRUD manual, dan riwayat sinkronisasi.
+	admin := api.Group("/admin/holidays", d.AuthMiddleware, d.MustChange,
+		middleware.RequireRole(string(models.RoleAdmin)))
+	// Route statis didaftarkan sebelum "/:id".
+	admin.Post("/sync", d.Holiday.AdminSync)
+	admin.Post("/readiness", d.Holiday.AdminMarkYearReady)
+	admin.Delete("/readiness/:year", d.Holiday.AdminUnmarkYearReady)
+	admin.Get("/sync-logs", d.Holiday.AdminSyncLogs)
+	admin.Post("/", d.Holiday.AdminCreate)
+	admin.Patch("/:id", d.Holiday.AdminUpdate)
+	admin.Delete("/:id", d.Holiday.AdminDelete)
 }

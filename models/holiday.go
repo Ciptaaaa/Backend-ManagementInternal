@@ -30,6 +30,9 @@ type Holiday struct {
 	IsActive     bool          `gorm:"not null;default:true"`
 	IsOverridden bool          `gorm:"not null;default:false"`
 	OverrideNote *string       `gorm:"type:text"`
+	// ExternalID berasal dari provider, dipakai menelusuri asal data.
+	ExternalID   *string    `gorm:"type:varchar(100)"`
+	LastSyncedAt *time.Time `gorm:"type:timestamptz"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }

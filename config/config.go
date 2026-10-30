@@ -17,6 +17,7 @@ type Config struct {
 	CORS     CORSConfig
 	Security SecurityConfig
 	Storage  StorageConfig
+	Holiday  HolidayConfig
 }
 
 type AppConfig struct {
@@ -69,6 +70,15 @@ type StorageConfig struct {
 	CloudinarySecret string
 	// CloudinaryFolder adalah prefix public_id, mis. "internal".
 	CloudinaryFolder string
+}
+
+// HolidayConfig mengatur sumber data hari libur. Provider HANYA dipanggil oleh
+// job terjadwal atau aksi admin; request pengguna selalu membaca cache lokal.
+type HolidayConfig struct {
+	Provider string
+	BaseURL  string
+	APIKey   string
+	Timeout  time.Duration
 }
 
 const (
@@ -218,12 +228,25 @@ func Load() (*Config, error) {
 			CloudinarySecret: l.str("CLOUDINARY_API_SECRET", ""),
 			CloudinaryFolder: l.str("STORAGE_FOLDER", ""),
 		},
+		Holiday: HolidayConfig{
+			Provider: l.oneOf("HOLIDAY_PROVIDER", "apiindonesia",
+				map[string]bool{"apiindonesia": true, "none": true}),
+			BaseURL: l.str("HOLIDAY_API_BASE_URL", "https://use.apiindonesia.id"),
+			APIKey:  l.str("HOLIDAY_API_KEY", ""),
+			Timeout: l.duration("HOLIDAY_API_TIMEOUT", 10*time.Second, time.Second, 2*time.Minute),
+		},
 	}
 
 	if cfg.Storage.Driver == "cloudinary" {
 		if err := cfg.Storage.validateCloudinary(); err != nil {
 			l.fail("%s", err.Error())
 		}
+	}
+
+	// Provider hari libur membutuhkan API key. Tanpa key, sinkronisasi akan
+	// gagal saat dijalankan, jadi lebih baik gagal saat start.
+	if cfg.Holiday.Provider == "apiindonesia" && cfg.Holiday.APIKey == "" {
+		l.fail("HOLIDAY_API_KEY wajib diisi bila HOLIDAY_PROVIDER=apiindonesia")
 	}
 
 	if err := cfg.validate(); err != nil {
