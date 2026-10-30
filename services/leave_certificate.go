@@ -47,6 +47,12 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return nil, err
 	}
+	// Surat yang sudah VALID bersifat final (PRD 5.3). Menggantinya akan
+	// menghapus bukti yang sudah diverifikasi admin dan mereset penilaian.
+	if previous != nil && previous.ReviewStatus == models.CertificateValid {
+		return nil, apperror.Conflict("CERTIFICATE_ALREADY_VALID",
+			"Surat sudah dinyatakan valid dan tidak dapat diganti")
+	}
 
 	uploaded, err := s.files.Upload(ctx, storage.UploadInput{
 		FileName: file.FileName,
@@ -88,8 +94,24 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 		}
 
 		if previous != nil {
-			if _, err := s.attach.SoftDeleteActive(ctx, lr.ID, actorID, newID); err != nil {
+			// Hapus HANYA baris yang kita baca sebelumnya, dan pastikan ia
+			// masih aktif. Bila sudah diganti request lain, batalkan agar
+			// tidak muncul dua surat aktif atau file yatim.
+			n, err := s.attach.SoftDeleteActive(ctx, previous.ID, actorID, newID)
+			if err != nil {
 				return err
+			}
+			if n != 1 {
+				return apperror.Conflict("CERTIFICATE_REPLACED_CONCURRENTLY",
+					"Surat sudah diganti oleh permintaan lain. Muat ulang lalu coba lagi.")
+			}
+		} else {
+			// Verifikasi ulang di dalam transaksi: bisa saja surat dibuat
+			// request lain setelah pembacaan awal, sehingga insert kita
+			// akan melanggar unique index surat aktif.
+			if existing, err := s.attach.FindActiveByRequest(ctx, lr.ID); err == nil && existing != nil {
+				return apperror.Conflict("CERTIFICATE_REPLACED_CONCURRENTLY",
+					"Surat baru saja diunggah oleh permintaan lain. Muat ulang lalu coba lagi.")
 			}
 		}
 
@@ -193,6 +215,11 @@ func (s *LeaveService) ReviewCertificate(ctx context.Context, in ReviewCertifica
 	lr, err := s.leaveReqs.FindByID(ctx, in.LeaveID)
 	if err != nil {
 		return nil, notFoundOr(err, "Pengajuan tidak ditemukan")
+	}
+	// Pemisahan tugas: admin tidak boleh menilai surat pengajuannya sendiri,
+	// karena penilaian menentukan apakah kuotanya terpotong.
+	if lr.UserID == in.AdminID {
+		return nil, apperror.Forbidden("Anda tidak dapat menilai surat pengajuan sendiri")
 	}
 
 	var result ReviewCertificateResult
