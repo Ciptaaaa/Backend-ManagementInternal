@@ -12,13 +12,14 @@ const (
 	// MaxUploadBytes adalah batas satu file lampiran (PRD 5.3 & 5.5).
 	MaxUploadBytes = 5 * 1024 * 1024
 	// MaxUploadFiles adalah jumlah lampiran paling banyak dalam satu request.
+	// Endpoint cuti hanya menerima 1 surat per pengajuan; angka ini menjadi
+	// batas atas untuk reimbursement (maks 5 lampiran) di fase berikutnya.
 	MaxUploadFiles = 5
-	// MultipartOverhead memberi ruang untuk boundary, header part, dan
-	// field non-file. BodyLimit di Fiber v3 bersifat global sehingga angka
-	// ini menjadi batas body untuk semua endpoint; batas file individual
-	// tetap ditegakkan per file di readUpload.
-	MultipartOverhead = 1 * 1024 * 1024
-	// RequestBodyLimit adalah batas body request yang dipakai di fiber.Config.
+	// MultipartOverhead memberi ruang untuk boundary dan header multipart.
+	MultipartOverhead = 512 * 1024
+	// RequestBodyLimit adalah batas body untuk endpoint upload. Endpoint JSON
+	// kecil (login, refresh) memakai batas sendiri yang jauh lebih kecil agar
+	// tidak bisa dipakai menghabiskan memori tanpa autentikasi.
 	RequestBodyLimit = MaxUploadBytes*MaxUploadFiles + MultipartOverhead
 )
 
