@@ -108,7 +108,9 @@ func run(log *slog.Logger) error {
 	app := fiber.New(fiber.Config{
 		AppName:      "Backend-ManagementInternal",
 		ErrorHandler: middleware.ErrorHandler(log),
-		BodyLimit:    1 * 1024 * 1024,
+		// BodyLimit bersifat global di Fiber v3; angka ini diturunkan dari
+		// batas upload agar multipart 5 MB tidak ditolak sebelum validasi.
+		BodyLimit:    controllers.RequestBodyLimit,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
