@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 
@@ -52,7 +51,9 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 		FileName: file.FileName,
 		MimeType: file.MimeType,
 		Data:     file.Data,
-		Folder:   fmt.Sprintf("%s/sick-notes/%s", actorID, leaveID),
+		Folder: storage.AttachmentFolder(
+			s.env, actorID, storage.FolderSickNotes, leaveID,
+		),
 	})
 	if err != nil {
 		return nil, storageError(err)

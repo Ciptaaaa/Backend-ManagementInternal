@@ -153,40 +153,106 @@ func MustChangePassword() fiber.Handler {
 	}
 }
 
-// IPRateLimiter membatasi request per IP dalam jendela waktu tertentu.
+// IPRateLimiter membatasi request per key dalam jendela waktu tertentu.
 // Di memori karena aplikasi satu instance (ARCHITECTURE §6).
+//
+// Tanpa eviction, penyerang yang mengirim banyak key unik (IP/acak atau
+// email acak pada login) bisa membuat map tumbuh tanpa batas dan menghabiskan
+// memori. Karena itu ada dua pengaman:
+//   - sweep berkala membuang key yang seluruh riwayatnya sudah kedaluwarsa,
+//   - maxKeys membatasi jumlah key; saat penuh, key kedaluwarsa dibuang dulu,
+//     dan bila masih penuh key ditolak (fail-closed) alih-alih menambah memori.
 type IPRateLimiter struct {
-	mu     sync.Mutex
-	hits   map[string][]time.Time
-	limit  int
-	window time.Duration
+	mu         sync.Mutex
+	hits       map[string][]time.Time
+	limit      int
+	window     time.Duration
+	maxKeys    int
+	lastSweep  time.Time
+	sweepEvery time.Duration
 }
 
+const (
+	defaultMaxKeys    = 10_000
+	defaultSweepEvery = time.Minute
+)
+
 func NewIPRateLimiter(limit int, window time.Duration) *IPRateLimiter {
+	return NewIPRateLimiterWithCapacity(limit, window, defaultMaxKeys)
+}
+
+func NewIPRateLimiterWithCapacity(limit int, window time.Duration, maxKeys int) *IPRateLimiter {
 	if limit < 1 {
 		limit = 5
 	}
-	return &IPRateLimiter{hits: make(map[string][]time.Time), limit: limit, window: window}
+	if maxKeys < 1 {
+		maxKeys = defaultMaxKeys
+	}
+	return &IPRateLimiter{
+		hits:       make(map[string][]time.Time),
+		limit:      limit,
+		window:     window,
+		maxKeys:    maxKeys,
+		sweepEvery: defaultSweepEvery,
+	}
 }
 
 func (l *IPRateLimiter) Allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	l.sweepLocked(now)
+
 	cutoff := now.Add(-l.window)
 	prev := l.hits[key]
-	kept := prev[:0]
+	kept := make([]time.Time, 0, len(prev)+1)
 	for _, t := range prev {
 		if t.After(cutoff) {
 			kept = append(kept, t)
 		}
 	}
+
 	if len(kept) >= l.limit {
 		l.hits[key] = kept
 		return false
 	}
+
+	if _, exists := l.hits[key]; !exists && len(l.hits) >= l.maxKeys {
+		// Kapasitas penuh: buang key kedaluwarsa; bila tetap penuh, tolak
+		// request baru agar memori tidak tumbuh (fail-closed).
+		l.evictExpiredLocked(cutoff)
+		if len(l.hits) >= l.maxKeys {
+			return false
+		}
+	}
+
 	l.hits[key] = append(kept, now)
 	return true
+}
+
+// sweepLocked membersihkan map secara berkala agar key yang tidak pernah
+// dipakai lagi ikut terbuang.
+func (l *IPRateLimiter) sweepLocked(now time.Time) {
+	if now.Sub(l.lastSweep) < l.sweepEvery {
+		return
+	}
+	l.lastSweep = now
+	l.evictExpiredLocked(now.Add(-l.window))
+}
+
+func (l *IPRateLimiter) evictExpiredLocked(cutoff time.Time) {
+	for k, times := range l.hits {
+		if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+			delete(l.hits, k)
+		}
+	}
+}
+
+// Size mengembalikan jumlah key aktif; dipakai test dan pemantauan.
+func (l *IPRateLimiter) Size() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.hits)
 }
 
 func RateLimit(l *IPRateLimiter, clock utils.Clock) fiber.Handler {

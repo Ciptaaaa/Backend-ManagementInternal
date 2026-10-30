@@ -99,6 +99,7 @@ func run(log *slog.Logger) error {
 		Clock:      clock,
 		Files:      fileStore,
 		Location:   loc,
+		Env:        cfg.App.Env,
 	})
 
 	authCtl := controllers.NewAuthController(authSvc, userSvc, cfg.IsProduction(), cfg.JWT.RefreshTTL)
@@ -106,9 +107,17 @@ func run(log *slog.Logger) error {
 	leaveCtl := controllers.NewLeaveController(leaveSvc, loc)
 
 	app := fiber.New(fiber.Config{
-		AppName:      "Backend-ManagementInternal",
-		ErrorHandler: middleware.ErrorHandler(log),
-		BodyLimit:    1 * 1024 * 1024,
+		// Proxy tepercaya harus didaftarkan eksplisit. Tanpa allowlist,
+		// c.IP() memakai alamat koneksi TCP sehingga X-Forwarded-For dari
+		// klien tidak bisa dipalsukan untuk melewati rate limit.
+		TrustProxy:       len(cfg.App.TrustedProxies) > 0,
+		TrustProxyConfig: fiber.TrustProxyConfig{Proxies: cfg.App.TrustedProxies},
+		ProxyHeader:      fiber.HeaderXForwardedFor,
+		AppName:          "Backend-ManagementInternal",
+		ErrorHandler:     middleware.ErrorHandler(log),
+		// BodyLimit bersifat global di Fiber v3; angka ini diturunkan dari
+		// batas upload agar multipart 5 MB tidak ditolak sebelum validasi.
+		BodyLimit:    controllers.RequestBodyLimit,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -127,8 +136,10 @@ func run(log *slog.Logger) error {
 	app.Use(middleware.RequestID())
 	app.Use(middleware.Logger(log))
 
-	loginLimiter := middleware.NewIPRateLimiter(cfg.Security.RateLimitPerMinute, time.Minute)
-	refreshLimiter := middleware.NewIPRateLimiter(cfg.Security.RefreshRatePerMinute, time.Minute)
+	loginLimiter := middleware.NewIPRateLimiterWithCapacity(
+		cfg.Security.RateLimitPerMinute, time.Minute, cfg.Security.RateLimitMaxKeys)
+	refreshLimiter := middleware.NewIPRateLimiterWithCapacity(
+		cfg.Security.RefreshRatePerMinute, time.Minute, cfg.Security.RateLimitMaxKeys)
 
 	routes.Register(routes.Deps{
 		App:            app,
@@ -157,12 +168,25 @@ func run(log *slog.Logger) error {
 }
 
 func buildStorage(cfg *config.Config) (storage.FileStorage, error) {
-	if cfg.Storage.Driver == "local" {
-		s, err := storage.NewLocalStorage(cfg.Storage.LocalDir)
-		if err != nil {
-			return nil, err
+	switch cfg.Storage.Driver {
+	case "local":
+		return storage.NewLocalStorage(cfg.Storage.LocalDir)
+	case "cloudinary":
+		cldCfg := storage.CloudinaryConfig{Folder: cfg.Storage.CloudinaryFolder}
+		if cfg.Storage.CloudinaryURL != "" {
+			parsed, err := storage.ParseCloudinaryURL(cfg.Storage.CloudinaryURL)
+			if err != nil {
+				return nil, err
+			}
+			cldCfg = parsed
+			cldCfg.Folder = cfg.Storage.CloudinaryFolder
+		} else {
+			cldCfg.CloudName = cfg.Storage.CloudinaryCloud
+			cldCfg.APIKey = cfg.Storage.CloudinaryKey
+			cldCfg.APISecret = cfg.Storage.CloudinarySecret
 		}
-		return s, nil
+		return storage.NewCloudinaryStorage(cldCfg)
+	default:
+		return nil, fmt.Errorf("storage driver %q tidak dikenal", cfg.Storage.Driver)
 	}
-	return nil, fmt.Errorf("storage driver %q belum didukung", cfg.Storage.Driver)
 }
