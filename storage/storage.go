@@ -11,6 +11,7 @@ var (
 	ErrImageTooSmall   = errors.New("image too small")
 	ErrImageTooLarge   = errors.New("image too large")
 	ErrFileTooLarge    = errors.New("file too large")
+	ErrInvalidPublicID = errors.New("invalid storage public id")
 )
 
 type FileRef struct {
