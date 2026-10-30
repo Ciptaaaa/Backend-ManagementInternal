@@ -1,5 +1,15 @@
 //go:build integration
 
+// Package integration_test menguji perilaku yang hanya terbukti di PostgreSQL
+// sungguhan: constraint, trigger, rollback, dan konkurensi.
+//
+// Jalankan dengan build tag dan TEST_DB_URL, contoh:
+//
+//	TEST_DB_URL="postgres://user:pass@localhost:5432/db_test?sslmode=disable" \
+//	  go test -tags=integration ./tests/integration/...
+//
+// Skema harus sudah dimigrasi (migrate up). Setiap test memakai transaksi
+// yang selalu di-rollback agar database tidak terisi data uji.
 package integration_test
 
 import (
@@ -15,7 +25,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
-.
+
 func openDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
