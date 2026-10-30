@@ -318,8 +318,8 @@ func (s *LeaveService) describeOverlap(ctx context.Context, userID uuid.UUID, st
 	if err != nil {
 		return "", false
 	}
-	startDay := day(start)
-	endDay := day(end)
+	startDay := day(start.In(s.loc))
+	endDay := day(end.In(s.loc))
 	for _, lr := range actives {
 		otherStart := day(lr.StartDate.In(s.loc))
 		otherEnd := day(lr.EndDate.In(s.loc))
@@ -380,8 +380,6 @@ func storageError(err error) error {
 	}
 }
 
-// sanitizeFileName membuang karakter kontrol dan membatasi panjang agar
-// metadata tidak memuat data sensitif berlebih (RULES 6).
 func sanitizeFileName(name string) string {
 	out := make([]rune, 0, len(name))
 	for _, r := range name {
