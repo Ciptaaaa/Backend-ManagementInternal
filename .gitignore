@@ -20,7 +20,7 @@
 *.out
 coverage.txt
 
-# Upload lokal — file user tidak boleh ikut ke image
+# Upload lokal - file user tidak boleh ikut ke image
 uploads/
 files/
 tmp/
@@ -43,8 +43,10 @@ bin/
 # Backup lokal (tahap development)
 backups/
 
-# Dokumen lokal saja — PRD/ARCHITECTURE/RULES/AGENTS tidak masuk repo.
-# Wajib pakai ekstensi; pola "*md" juga mengenai folder "cmd" sehingga
+# Dokumen kerja lokal (PRD, ARCHITECTURE, RULES, AGENTS, catatan Postman).
+# Wajib pakai ekstensi: pola "*md" juga mengenai folder "cmd" sehingga
 # entrypoint aplikasi ikut ter-ignore.
 *.md
-*.MD
+
+# README adalah dokumentasi proyek dan HARUS masuk repo.
+!README.md
