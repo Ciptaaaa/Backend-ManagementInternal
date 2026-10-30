@@ -23,6 +23,8 @@ type SubmitLeaveRequest struct {
 
 type DecideLeaveRequest struct {
 	Note string `json:"note" validate:"max=1000"`
+	// ConfirmNegativeBalance wajib true bila approve membuat saldo minus.
+	ConfirmNegativeBalance bool `json:"confirm_negative_balance"`
 }
 
 type AdminCancelLeaveRequest struct {
