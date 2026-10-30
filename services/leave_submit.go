@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -328,11 +327,27 @@ func (s *LeaveService) describeOverlap(ctx context.Context, userID uuid.UUID, st
 				"Tanggal beririsan dengan pengajuan cuti %s s/d %s yang masih %s",
 				otherStart.Format("02-01-2006"),
 				otherEnd.Format("02-01-2006"),
-				strings.ToLower(string(lr.Status)),
+				statusLabel(lr.Status),
 			), true
 		}
 	}
 	return "", false
+}
+
+// statusLabel memberi label Bahasa Indonesia agar pesan error konsisten.
+func statusLabel(s models.RequestStatus) string {
+	switch s {
+	case models.StatusPending:
+		return "menunggu persetujuan"
+	case models.StatusApproved:
+		return "disetujui"
+	case models.StatusRejected:
+		return "ditolak"
+	case models.StatusCancelled:
+		return "dibatalkan"
+	default:
+		return string(s)
+	}
 }
 
 func holidayNotLoadedError(years []int) error {
