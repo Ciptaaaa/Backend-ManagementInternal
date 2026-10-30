@@ -167,12 +167,25 @@ func run(log *slog.Logger) error {
 }
 
 func buildStorage(cfg *config.Config) (storage.FileStorage, error) {
-	if cfg.Storage.Driver == "local" {
-		s, err := storage.NewLocalStorage(cfg.Storage.LocalDir)
-		if err != nil {
-			return nil, err
+	switch cfg.Storage.Driver {
+	case "local":
+		return storage.NewLocalStorage(cfg.Storage.LocalDir)
+	case "cloudinary":
+		cldCfg := storage.CloudinaryConfig{Folder: cfg.Storage.CloudinaryFolder}
+		if cfg.Storage.CloudinaryURL != "" {
+			parsed, err := storage.ParseCloudinaryURL(cfg.Storage.CloudinaryURL)
+			if err != nil {
+				return nil, err
+			}
+			cldCfg = parsed
+			cldCfg.Folder = cfg.Storage.CloudinaryFolder
+		} else {
+			cldCfg.CloudName = cfg.Storage.CloudinaryCloud
+			cldCfg.APIKey = cfg.Storage.CloudinaryKey
+			cldCfg.APISecret = cfg.Storage.CloudinarySecret
 		}
-		return s, nil
+		return storage.NewCloudinaryStorage(cldCfg)
+	default:
+		return nil, fmt.Errorf("storage driver %q tidak dikenal", cfg.Storage.Driver)
 	}
-	return nil, fmt.Errorf("storage driver %q belum didukung", cfg.Storage.Driver)
 }

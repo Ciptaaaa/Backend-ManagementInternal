@@ -61,6 +61,14 @@ type SecurityConfig struct {
 type StorageConfig struct {
 	Driver   string
 	LocalDir string
+	// CloudinaryURL berformat cloudinary://<key>:<secret>@<cloud>.
+	CloudinaryURL string
+	// Variabel terpisah; dipakai bila CloudinaryURL kosong.
+	CloudinaryCloud  string
+	CloudinaryKey    string
+	CloudinarySecret string
+	// CloudinaryFolder adalah prefix public_id, mis. "internal".
+	CloudinaryFolder string
 }
 
 const (
@@ -90,9 +98,12 @@ func (l *loader) fail(format string, args ...any) {
 	l.errs = append(l.errs, fmt.Sprintf(format, args...))
 }
 
+// str membaca env dan memakai fallback bila variabel tidak diset ATAU kosong.
+// Env kosong (mis. STORAGE_LOCAL_DIR=) tidak boleh menjadi nilai kosong karena
+// sistem akan memakai direktori kerja proses sebagai lokasi penyimpanan.
 func (l *loader) str(key, fallback string) string {
-	if v, ok := os.LookupEnv(key); ok {
-		return strings.TrimSpace(v)
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
 	}
 	return fallback
 }
@@ -199,9 +210,20 @@ func Load() (*Config, error) {
 			RateLimitMaxKeys:     l.integer("RATE_LIMIT_MAX_KEYS", 10_000, 100, 1_000_000),
 		},
 		Storage: StorageConfig{
-			Driver:   l.oneOf("STORAGE_DRIVER", "local", map[string]bool{"local": true, "cloudinary": true}),
-			LocalDir: l.str("STORAGE_LOCAL_DIR", "uploads"),
+			Driver:           l.oneOf("STORAGE_DRIVER", "local", map[string]bool{"local": true, "cloudinary": true}),
+			LocalDir:         l.str("STORAGE_LOCAL_DIR", "uploads"),
+			CloudinaryURL:    l.str("CLOUDINARY_URL", ""),
+			CloudinaryCloud:  l.str("CLOUDINARY_CLOUD_NAME", ""),
+			CloudinaryKey:    l.str("CLOUDINARY_API_KEY", ""),
+			CloudinarySecret: l.str("CLOUDINARY_API_SECRET", ""),
+			CloudinaryFolder: l.str("STORAGE_FOLDER", ""),
 		},
+	}
+
+	if cfg.Storage.Driver == "cloudinary" {
+		if err := cfg.Storage.validateCloudinary(); err != nil {
+			l.fail("%s", err.Error())
+		}
 	}
 
 	if err := cfg.validate(); err != nil {
@@ -273,6 +295,23 @@ func validateDBSecurity(c *Config) error {
 	}
 	if c.Storage.Driver == "local" {
 		return fmt.Errorf("STORAGE_DRIVER=local tidak persisten di %s; gunakan cloudinary", c.App.Env)
+	}
+	return nil
+}
+
+// validateCloudinary memastikan kredensial tersedia. CLOUDINARY_URL dipakai
+// bila ada (format cloudinary://key:secret@cloud); jika tidak, variabel
+// terpisah wajib lengkap.
+func (s *StorageConfig) validateCloudinary() error {
+	if s.CloudinaryURL != "" {
+		if !strings.HasPrefix(s.CloudinaryURL, "cloudinary://") {
+			return fmt.Errorf("CLOUDINARY_URL harus berawalan cloudinary://")
+		}
+		return nil
+	}
+	if s.CloudinaryCloud == "" || s.CloudinaryKey == "" || s.CloudinarySecret == "" {
+		return fmt.Errorf("CLOUDINARY_URL atau CLOUDINARY_CLOUD_NAME/API_KEY/API_SECRET wajib diisi " +
+			"bila STORAGE_DRIVER=cloudinary")
 	}
 	return nil
 }

@@ -122,16 +122,75 @@ func TestLoad_RejectsProductionWithLocalStorage(t *testing.T) {
 	assert.Contains(t, err.Error(), "STORAGE_DRIVER")
 }
 
-func TestLoad_AcceptsProductionWithProperSettings(t *testing.T) {
+// Cloudinary memakai CLOUDINARY_URL bila tersedia.
+func TestLoad_AcceptsCloudinaryURL(t *testing.T) {
 	baseEnv(t, map[string]string{
 		"APP_ENV":              "production",
 		"DB_SSLMODE":           "verify-full",
 		"STORAGE_DRIVER":       "cloudinary",
+		"CLOUDINARY_URL":       "cloudinary://123456:secret@mycloud",
 		"CORS_ALLOWED_ORIGINS": "https://app.example.com",
+	})
+
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "cloudinary", cfg.Storage.Driver)
+}
+
+// Tanpa CLOUDINARY_URL, variabel terpisah wajib lengkap.
+func TestLoad_AcceptsCloudinarySeparateVars(t *testing.T) {
+	baseEnv(t, map[string]string{
+		"APP_ENV":               "production",
+		"DB_SSLMODE":            "verify-full",
+		"STORAGE_DRIVER":        "cloudinary",
+		"CLOUDINARY_CLOUD_NAME": "mycloud",
+		"CLOUDINARY_API_KEY":    "123456",
+		"CLOUDINARY_API_SECRET": "secret",
+		"CORS_ALLOWED_ORIGINS":  "https://app.example.com",
 	})
 
 	_, err := config.Load()
 	require.NoError(t, err)
+}
+
+// Kredensial tidak lengkap harus gagal start, bukan gagal saat upload pertama.
+func TestLoad_RejectsIncompleteCloudinary(t *testing.T) {
+	baseEnv(t, map[string]string{
+		"APP_ENV":               "production",
+		"DB_SSLMODE":            "verify-full",
+		"STORAGE_DRIVER":        "cloudinary",
+		"CLOUDINARY_CLOUD_NAME": "mycloud",
+		"CORS_ALLOWED_ORIGINS":  "https://app.example.com",
+	})
+
+	_, err := config.Load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CLOUDINARY")
+}
+
+func TestLoad_RejectsMalformedCloudinaryURL(t *testing.T) {
+	baseEnv(t, map[string]string{
+		"STORAGE_DRIVER": "cloudinary",
+		"CLOUDINARY_URL": "https://bukan-cloudinary",
+	})
+
+	_, err := config.Load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cloudinary://")
+}
+
+// Konfigurasi staging dengan storage lokal tetap ditolak.
+func TestLoad_AcceptsProductionDBSettings(t *testing.T) {
+	baseEnv(t, map[string]string{
+		"APP_ENV":              "staging",
+		"DB_SSLMODE":           "verify-full",
+		"CORS_ALLOWED_ORIGINS": "https://app.example.com",
+	})
+	t.Setenv("STORAGE_DRIVER", "local")
+
+	_, err := config.Load()
+	require.Error(t, err, "local ditolak di staging")
+	assert.Contains(t, err.Error(), "STORAGE_DRIVER")
 }
 
 func TestLoad_RejectsWildcardCORSInProduction(t *testing.T) {
