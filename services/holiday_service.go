@@ -387,3 +387,53 @@ func (s *HolidayService) SyncLogs(ctx context.Context, year *int, limit int) ([]
 	}
 	return s.admin.ListSyncLogs(ctx, year, limit)
 }
+
+type MarkYearReadyInput struct {
+	Year    int
+	ActorID uuid.UUID
+	Note    string
+}
+
+// MarkYearReady menandai tahun siap dipakai. Diperlukan saat
+// HOLIDAY_PROVIDER=none atau saat admin mengisi hari libur sepenuhnya manual,
+// karena tanpa ini semua pengajuan cuti ditolak HOLIDAYS_NOT_LOADED.
+//
+// Menolak menandai tahun jika belum ada satu pun hari libur aktif, agar admin
+// tidak menandai siap secara tidak sengaja.
+func (s *HolidayService) MarkYearReady(ctx context.Context, in MarkYearReadyInput) error {
+	rows, err := s.admin.ListByYears(ctx, []int{in.Year}, false)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return apperror.Unprocessable("HOLIDAY_YEAR_EMPTY",
+			"Belum ada hari libur aktif untuk tahun tersebut. Tambahkan dulu sebelum menandai siap.")
+	}
+
+	return s.tx.WithTx(ctx, func(ctx context.Context) error {
+		if err := s.reader.MarkYearReady(ctx, in.Year, &in.ActorID, in.Note); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, AuditInput{
+			ActorID:    &in.ActorID,
+			Action:     models.AuditHolidayYearReady,
+			EntityType: "holiday",
+			Metadata:   map[string]any{"year": in.Year, "holiday_count": len(rows)},
+		})
+	})
+}
+
+// UnmarkYearReady membatalkan penandaan tahun siap.
+func (s *HolidayService) UnmarkYearReady(ctx context.Context, year int, actorID uuid.UUID) error {
+	return s.tx.WithTx(ctx, func(ctx context.Context) error {
+		if err := s.reader.UnmarkYearReady(ctx, year); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, AuditInput{
+			ActorID:    &actorID,
+			Action:     models.AuditHolidayYearUnready,
+			EntityType: "holiday",
+			Metadata:   map[string]any{"year": year},
+		})
+	})
+}

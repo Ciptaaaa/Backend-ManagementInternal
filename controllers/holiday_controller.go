@@ -202,3 +202,52 @@ func (h *HolidayController) mapOne(v *services.HolidayView) dto.HolidayResponse 
 		LastSyncedAt: utcOrNil(v.LastSyncedAt),
 	}
 }
+
+type MarkYearReadyRequest struct {
+	Year int    `json:"year" validate:"required,min=1900,max=2200"`
+	Note string `json:"note" validate:"max=500"`
+}
+
+// AdminMarkYearReady menandai tahun siap dipakai tanpa sinkronisasi.
+// Wajib untuk instalasi HOLIDAY_PROVIDER=none, karena tanpa ini semua
+// pengajuan cuti ditolak HOLIDAYS_NOT_LOADED.
+func (h *HolidayController) AdminMarkYearReady(c fiber.Ctx) error {
+	actor, ok := middleware.GetAuthUser(c)
+	if !ok {
+		return apperror.Unauthorized("")
+	}
+	var req MarkYearReadyRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		return apperror.Validation([]apperror.FieldError{{Field: "body", Message: "Format JSON tidak valid"}})
+	}
+	if err := utils.Validate(&req); err != nil {
+		return err
+	}
+	if err := h.holidays.MarkYearReady(c.Context(), services.MarkYearReadyInput{
+		Year: req.Year, ActorID: actor.ID, Note: req.Note,
+	}); err != nil {
+		return err
+	}
+	return c.JSON(response.Success(map[string]any{
+		"year": req.Year, "ready": true,
+		"message": "Tahun ditandai siap; pengajuan cuti untuk tahun ini sekarang diterima",
+	}))
+}
+
+// AdminUnmarkYearReady membatalkan penandaan tahun siap.
+func (h *HolidayController) AdminUnmarkYearReady(c fiber.Ctx) error {
+	actor, ok := middleware.GetAuthUser(c)
+	if !ok {
+		return apperror.Unauthorized("")
+	}
+	year, err := strconv.Atoi(c.Params("year"))
+	if err != nil || year < 1900 || year > 2200 {
+		return apperror.Validation([]apperror.FieldError{{
+			Field: "year", Message: "tahun tidak valid",
+		}})
+	}
+	if err := h.holidays.UnmarkYearReady(c.Context(), year, actor.ID); err != nil {
+		return err
+	}
+	return c.JSON(response.Success(map[string]any{"year": year, "ready": false}))
+}

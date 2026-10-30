@@ -81,6 +81,8 @@ func registerHolidayRoutes(api fiber.Router, d Deps) {
 		middleware.RequireRole(string(models.RoleAdmin)))
 	// Route statis didaftarkan sebelum "/:id".
 	admin.Post("/sync", d.Holiday.AdminSync)
+	admin.Post("/readiness", d.Holiday.AdminMarkYearReady)
+	admin.Delete("/readiness/:year", d.Holiday.AdminUnmarkYearReady)
 	admin.Get("/sync-logs", d.Holiday.AdminSyncLogs)
 	admin.Post("/", d.Holiday.AdminCreate)
 	admin.Patch("/:id", d.Holiday.AdminUpdate)

@@ -40,6 +40,9 @@ const (
 	AuditHolidayUpdated AuditAction = "HOLIDAY_UPDATED"
 	AuditHolidayDeleted AuditAction = "HOLIDAY_DELETED"
 	AuditHolidaySynced  AuditAction = "HOLIDAY_SYNCED"
+	// MarkYearReady dipakai instalasi tanpa provider atau input manual penuh.
+	AuditHolidayYearReady   AuditAction = "HOLIDAY_YEAR_MARKED_READY"
+	AuditHolidayYearUnready AuditAction = "HOLIDAY_YEAR_UNMARKED_READY"
 
 	AuditLeaveSubmitted           AuditAction = "LEAVE_SUBMITTED"
 	AuditLeaveApproved            AuditAction = "LEAVE_APPROVED"

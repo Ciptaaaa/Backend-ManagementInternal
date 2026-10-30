@@ -104,6 +104,12 @@ func (fakeHolidayReader) LoadedYears(context.Context, []int) (map[int]bool, erro
 	return map[int]bool{}, nil
 }
 
+func (fakeHolidayReader) MarkYearReady(context.Context, int, *uuid.UUID, string) error {
+	return nil
+}
+
+func (fakeHolidayReader) UnmarkYearReady(context.Context, int) error { return nil }
+
 type fakeAuditRepoForHoliday struct{}
 
 func (fakeAuditRepoForHoliday) Create(context.Context, *models.AuditLog) error { return nil }
