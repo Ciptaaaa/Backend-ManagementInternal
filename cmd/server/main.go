@@ -17,6 +17,7 @@ import (
 	"github.com/Ciptaaaa/Backend-ManagementInternal/config"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/controllers"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/database/seeds"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/holiday"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/middleware"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/repository"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/routes"
@@ -102,9 +103,35 @@ func run(log *slog.Logger) error {
 		Env:        cfg.App.Env,
 	})
 
+	var holidayProvider holiday.Provider
+	if cfg.Holiday.Provider == "apiindonesia" {
+		holidayProvider, err = holiday.NewAPIIndonesiaClient(holiday.APIIndonesiaConfig{
+			BaseURL: cfg.Holiday.BaseURL,
+			APIKey:  cfg.Holiday.APIKey,
+			Timeout: cfg.Holiday.Timeout,
+		})
+		if err != nil {
+			return fmt.Errorf("init holiday provider: %w", err)
+		}
+	}
+
+	holidaySvc := services.NewHolidayService(services.HolidayDeps{
+		Admin:        repos.HolidayAdmin,
+		Reader:       repos.Holiday,
+		LeaveReqs:    repos.LeaveRequest,
+		Balances:     repos.LeaveBalance,
+		Tx:           repos.Tx,
+		Audit:        auditSvc,
+		Clock:        clock,
+		Provider:     holidayProvider,
+		ProviderName: cfg.Holiday.Provider,
+		Location:     loc,
+	})
+
 	authCtl := controllers.NewAuthController(authSvc, userSvc, cfg.IsProduction(), cfg.JWT.RefreshTTL)
 	userCtl := controllers.NewUserController(userSvc)
 	leaveCtl := controllers.NewLeaveController(leaveSvc, loc)
+	holidayCtl := controllers.NewHolidayController(holidaySvc, loc)
 
 	app := fiber.New(fiber.Config{
 		// Proxy tepercaya harus didaftarkan eksplisit. Tanpa allowlist,
@@ -146,6 +173,7 @@ func run(log *slog.Logger) error {
 		Auth:           authCtl,
 		Users:          userCtl,
 		Leave:          leaveCtl,
+		Holiday:        holidayCtl,
 		AuthMiddleware: middleware.Auth(tm, lookup),
 		MustChange:     middleware.MustChangePassword(),
 		LoginLimiter:   middleware.LoginRateLimit(loginLimiter, clock),
