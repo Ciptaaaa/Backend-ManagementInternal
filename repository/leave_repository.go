@@ -16,6 +16,9 @@ import (
 var (
 	ErrOverlap          = errors.New("leave overlap")
 	ErrLeaveTypeMissing = errors.New("leave type not configured")
+	// ErrInvalidStatus = baris berubah status/terhapus di tengah transaksi.
+	// Dipakai update bersyarat agar perubahan ditolak, bukan diam-diam menimpa.
+	ErrInvalidStatus = errors.New("leave request status changed")
 )
 
 type LeaveTypeRepository interface {
@@ -146,6 +149,12 @@ type LeaveRequestRepository interface {
 	FindActiveByUser(ctx context.Context, userID uuid.UUID) ([]models.LeaveRequest, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, from models.RequestStatus, patch map[string]any) (bool, error)
 	UpdateDeducted(ctx context.Context, id uuid.UUID, deducted int) error
+	// UpdateDeductedActive hanya menulis bila pengajuan masih PENDING/APPROVED.
+	UpdateDeductedActive(ctx context.Context, id uuid.UUID, deducted int, now time.Time) error
+	// LockActiveStatus memastikan pengajuan masih aktif dan transaksi ini
+	// memegang barisnya, sehingga pembatalan bersamaan tidak menghasilkan
+	// penulisan status akhir yang salah.
+	LockActiveStatus(ctx context.Context, id uuid.UUID) (models.RequestStatus, error)
 	ListByUser(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error)
 	ListAll(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error)
 	ListByYear(ctx context.Context, year int) ([]models.LeaveRequest, error)
@@ -284,6 +293,47 @@ func (r *leaveRequestRepository) UpdateDeducted(ctx context.Context, id uuid.UUI
 		return ErrNotFound
 	}
 	return nil
+}
+
+// UpdateDeductedActive mengubah cache deducted_days hanya bila pengajuan masih
+// berjalan. Pembatalan bisa terjadi bersamaan dengan penilaian surat; tanpa
+// syarat status, nilai cache bisa ditulis ulang ke pengajuan yang sudah
+// CANCELLED/REJECTED dan membuat saldo terpakai kembali.
+//
+// GORM tidak mengirim UPDATE bila nilai tidak berubah, sehingga RowsAffected 0
+// tidak boleh dianggap sebagai kegagalan; keberadaan baris sudah dipastikan
+// LockActiveStatus di dalam transaksi yang sama.
+func (r *leaveRequestRepository) UpdateDeductedActive(ctx context.Context, id uuid.UUID, deducted int, now time.Time) error {
+	err := TxFrom(ctx, r.db).Model(&models.LeaveRequest{}).
+		Where("id = ? AND status IN ?", id, activeStatuses()).
+		Updates(map[string]any{"deducted_days": deducted, "updated_at": now}).Error
+	if err != nil {
+		return fmt.Errorf("update deducted days: %w", err)
+	}
+	return nil
+}
+
+// activeStatuses mengembalikan status yang masih mengonsumsi kuota.
+func activeStatuses() []models.RequestStatus {
+	return []models.RequestStatus{models.StatusPending, models.StatusApproved}
+}
+
+// LockActiveStatus mengunci baris pengajuan dan memastikan statusnya masih
+// aktif. FOR UPDATE menyerialkan dengan pembatalan; setelah pembatalan commit,
+// transaksi ini membaca status terbaru dan menolak melanjutkan.
+func (r *leaveRequestRepository) LockActiveStatus(ctx context.Context, id uuid.UUID) (models.RequestStatus, error) {
+	var status models.RequestStatus
+	err := TxFrom(ctx, r.db).Raw(`
+		SELECT status FROM leave_requests
+		WHERE id = ? AND status IN ('PENDING', 'APPROVED')
+		FOR UPDATE`, id).Scan(&status).Error
+	if err != nil {
+		return "", fmt.Errorf("lock active leave status: %w", err)
+	}
+	if status != models.StatusPending && status != models.StatusApproved {
+		return "", ErrInvalidStatus
+	}
+	return status, nil
 }
 
 func (r *leaveRequestRepository) ListByUser(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error) {

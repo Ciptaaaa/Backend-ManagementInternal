@@ -45,6 +45,14 @@ func (s *stubLeaveReqs) UpdateStatus(context.Context, uuid.UUID, models.RequestS
 
 func (s *stubLeaveReqs) UpdateDeducted(context.Context, uuid.UUID, int) error { return nil }
 
+func (s *stubLeaveReqs) UpdateDeductedActive(context.Context, uuid.UUID, int, time.Time) error {
+	return nil
+}
+
+func (s *stubLeaveReqs) LockActiveStatus(context.Context, uuid.UUID) (models.RequestStatus, error) {
+	return s.lr.Status, nil
+}
+
 func (s *stubLeaveReqs) ListByUser(context.Context, repository.ListLeaveFilter) ([]models.LeaveRequest, int64, error) {
 	return nil, 0, nil
 }

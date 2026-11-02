@@ -19,6 +19,13 @@ type leaveReqFake struct {
 	statusCalls int
 	lastPatch   map[string]any
 	lastFrom    models.RequestStatus
+
+	// beforeLockStatus dipanggil tepat sebelum status pengajuan dikunci;
+	// dipakai test untuk menyimulasikan pembatalan yang terjadi bersamaan.
+	beforeLockStatus func(context.Context)
+
+	deductedActive int
+	deductedSet    bool
 }
 
 func (f *leaveReqFake) Create(context.Context, *models.LeaveRequest) error { return nil }
@@ -42,6 +49,37 @@ func (f *leaveReqFake) UpdateStatus(_ context.Context, _ uuid.UUID, from models.
 }
 
 func (f *leaveReqFake) UpdateDeducted(context.Context, uuid.UUID, int) error { return nil }
+
+func (f *leaveReqFake) UpdateDeductedActive(_ context.Context, _ uuid.UUID, deducted int, _ time.Time) error {
+	if f.leave == nil {
+		return repository.ErrInvalidStatus
+	}
+	if f.leave.Status != models.StatusPending && f.leave.Status != models.StatusApproved {
+		return repository.ErrInvalidStatus
+	}
+	f.deductedActive = deducted
+	f.deductedSet = true
+	return nil
+}
+
+func (f *leaveReqFake) LockActiveStatus(ctx context.Context, _ uuid.UUID) (models.RequestStatus, error) {
+	f.touch(ctx, f.beforeLockStatus)
+	if f.leave == nil {
+		return "", repository.ErrInvalidStatus
+	}
+	if f.leave.Status != models.StatusPending && f.leave.Status != models.StatusApproved {
+		return "", repository.ErrInvalidStatus
+	}
+	return f.leave.Status, nil
+}
+
+// touch menjalankan hook titik sinkronisasi (bila ada) agar test bisa
+// menyisipkan aksi "request lain" tepat di antara pemanggilan repository.
+func (f *leaveReqFake) touch(ctx context.Context, hook func(context.Context)) {
+	if hook != nil {
+		hook(ctx)
+	}
+}
 
 func (f *leaveReqFake) ListByUser(context.Context, repository.ListLeaveFilter) ([]models.LeaveRequest, int64, error) {
 	return nil, 0, nil
