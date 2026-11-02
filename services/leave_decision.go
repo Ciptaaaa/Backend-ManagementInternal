@@ -24,12 +24,12 @@ type DecideInput struct {
 	ConfirmNegativeBalance bool
 }
 
+// CancelInput sengaja TIDAK memuat role. Endpoint ini hanya untuk pemilik
+// pengajuan; pembatalan oleh admin memakai CancelByAdmin agar reason wajib,
+// cancel_reason benar, dan audit mencerminkan aktornya.
 type CancelInput struct {
-	ActorID      uuid.UUID
-	ActorRole    models.Role
-	LeaveID      uuid.UUID
-	Reason       string
-	CancelReason models.CancelReason
+	ActorID uuid.UUID
+	LeaveID uuid.UUID
 }
 
 type AdminCancelInput struct {
@@ -152,12 +152,14 @@ func (s *LeaveService) Reject(ctx context.Context, in DecideInput) (*models.Leav
 
 // CancelByOwner membatalkan pengajuan milik sendiri. Cuti APPROVED hanya boleh
 // dibatalkan sebelum tanggal mulai; saldo kembali otomatis karena dihitung.
+// Hanya pemilik yang diizinkan; admin memakai CancelByAdmin.
 func (s *LeaveService) CancelByOwner(ctx context.Context, in CancelInput) (*models.LeaveRequest, error) {
 	lr, err := s.leaveReqs.FindByID(ctx, in.LeaveID)
 	if err != nil {
 		return nil, notFoundOr(err, "Pengajuan tidak ditemukan")
 	}
-	if lr.UserID != in.ActorID && in.ActorRole != models.RoleAdmin {
+	// 404 (bukan 403) agar keberadaan pengajuan milik orang lain tidak bocor.
+	if lr.UserID != in.ActorID {
 		return nil, apperror.NotFound("Pengajuan tidak ditemukan")
 	}
 
