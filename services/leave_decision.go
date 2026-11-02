@@ -179,12 +179,14 @@ func (s *LeaveService) CancelByOwner(ctx context.Context, in CancelInput) (*mode
 	}
 
 	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
+		// reviewed_by/reviewed_at sengaja tidak diisi: pembatalan oleh pemilik
+		// bukan peninjauan admin, dan mengisinya membuat kolom reviewer
+		// menampilkan karyawan yang bukan peninjau (termasuk saat kolom itu
+		// dipakai untuk membuktikan admin tidak menyetujui pengajuannya sendiri).
 		ok, err := s.leaveReqs.UpdateStatus(ctx, lr.ID, lr.Status, map[string]any{
 			"status":        models.StatusCancelled,
 			"cancelled_at":  now,
 			"cancel_reason": models.CancelByEmployee,
-			"reviewed_by":   in.ActorID,
-			"reviewed_at":   now,
 			"updated_at":    now,
 		})
 		if err != nil {
