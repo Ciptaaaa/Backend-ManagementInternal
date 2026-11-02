@@ -168,6 +168,12 @@ func run(log *slog.Logger) error {
 	refreshLimiter := middleware.NewIPRateLimiterWithCapacity(
 		cfg.Security.RefreshRatePerMinute, time.Minute, cfg.Security.RateLimitMaxKeys)
 
+	// Hitungan juga disimpan di PostgreSQL agar batas tetap satu meski aplikasi
+	// berjalan di beberapa instance. Limiter memori tetap jadi lapis pertama.
+	sharedLogin := middleware.NewSharedLimiter(loginLimiter, repos.RateLimit, clock, time.Minute, log)
+	sharedRefresh := middleware.NewSharedLimiter(refreshLimiter, repos.RateLimit, clock, time.Minute, log)
+	startRateLimitSweeper(context.Background(), log, sharedLogin, sharedRefresh)
+
 	routes.Register(routes.Deps{
 		App:            app,
 		Auth:           authCtl,
@@ -176,8 +182,8 @@ func run(log *slog.Logger) error {
 		Holiday:        holidayCtl,
 		AuthMiddleware: middleware.Auth(tm, lookup),
 		MustChange:     middleware.MustChangePassword(),
-		LoginLimiter:   middleware.LoginRateLimit(loginLimiter, clock),
-		RefreshLimiter: middleware.RateLimit(refreshLimiter, clock),
+		LoginLimiter:   middleware.LoginRateLimitShared(sharedLogin),
+		RefreshLimiter: middleware.RateLimitShared(sharedRefresh),
 	})
 
 	shutdown := make(chan os.Signal, 1)
@@ -193,6 +199,25 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	return nil
+}
+
+// startRateLimitSweeper membuang jendela limiter yang sudah lewat. Kegagalan
+// hanya dicatat; baris lama tidak mengganggu pembatasan, hanya memakan ruang.
+func startRateLimitSweeper(ctx context.Context, log *slog.Logger, limiters ...*middleware.SharedLimiter) {
+	go func() {
+		ticker := time.NewTicker(10 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				for _, l := range limiters {
+					l.Sweep(ctx)
+				}
+			}
+		}
+	}()
 }
 
 func buildStorage(cfg *config.Config) (storage.FileStorage, error) {
