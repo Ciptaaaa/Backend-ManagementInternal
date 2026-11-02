@@ -248,6 +248,59 @@ func TestCertificate_FullFlowDeductedAndSaldo(t *testing.T) {
 	require.GreaterOrEqual(t, fs.deletes.Load(), int64(1), "file surat INVALID yang diganti dihapus")
 }
 
+// Regresi review: bila penilaian membuat saldo minus tanpa konfirmasi, transaksi
+// harus ROLLBACK penuh (surat tetap PENDING_REVIEW dan deducted_days tidak
+// berubah), lalu konfirmasi ulang harus tetap bisa berhasil. Ini mencegah
+// transaksi "nyangkut" karena koneksi yang masih memegang lock.
+func TestReviewCertificate_NegativeConfirmationRollsBackThenRetry(t *testing.T) {
+	db := openDB(t)
+	f := fixtureOutOfTx(t, db)
+	loc := testLocation(t)
+	year := time.Now().Year()
+
+	// Kuota kecil: 1 hari, sedangkan cuti sakit 2 hari.
+	require.NoError(t, db.Exec(`
+		INSERT INTO leave_balances (id, user_id, leave_type_id, year, total_quota)
+		VALUES (?, ?, ?, ?, 1)`, uuid.New(), f.userA, f.annualID, year).Error)
+
+	leaveID := insertedSickLeave(t, db, f, f.userA,
+		fmt.Sprintf("%d-04-06", year), fmt.Sprintf("%d-04-07", year))
+	svc := realLeaveService(db, loc, &memoryStorage{})
+
+	att, err := svc.UpsertCertificate(context.Background(), f.userA, leaveID,
+		services.FileUpload{FileName: "a.png", MimeType: "image/png", Data: []byte("a")})
+	require.NoError(t, err)
+
+	_, err = svc.ReviewCertificate(context.Background(), services.ReviewCertificateInput{
+		AdminID: f.adminID, LeaveID: leaveID, AttachmentID: att.ID,
+		Status: models.CertificateInvalid, Note: "tidak terbaca",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "NEGATIVE_BALANCE_CONFIRMATION_REQUIRED")
+
+	var row struct {
+		DeductedDays int                            `gorm:"column:deducted_days"`
+		ReviewStatus models.CertificateReviewStatus `gorm:"column:review_status"`
+	}
+	require.NoError(t, db.Raw(`
+		SELECT lr.deducted_days, a.review_status
+		FROM leave_requests lr
+		JOIN leave_attachments a ON a.leave_request_id = lr.id AND a.deleted_at IS NULL
+		WHERE lr.id = ?`, leaveID).Scan(&row).Error)
+	require.Equal(t, 0, row.DeductedDays, "deducted_days harus kembali ke nilai awal")
+	require.Equal(t, models.CertificatePendingReview, row.ReviewStatus,
+		"review harus ikut di-rollback")
+
+	// Konfirmasi ulang harus berhasil (tidak ada lock nyangkut).
+	res, err := svc.ReviewCertificate(context.Background(), services.ReviewCertificateInput{
+		AdminID: f.adminID, LeaveID: leaveID, AttachmentID: att.ID,
+		Status: models.CertificateInvalid, Note: "tidak terbaca",
+		ConfirmNegativeBalance: true,
+	})
+	require.NoError(t, err, "percobaan kedua dengan konfirmasi harus berhasil")
+	require.True(t, res.IsNegative)
+}
+
 // Regresi P1c (status race): pembatalan dan penilaian surat yang terjadi
 // bersamaan tidak boleh menghasilkan status akhir yang tidak konsisten atau
 // deducted_days ditulis ulang pada pengajuan yang sudah dibatalkan.

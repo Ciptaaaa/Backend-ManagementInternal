@@ -31,8 +31,6 @@ type LeaveAttachmentRepository interface {
 }
 
 var (
-	// ErrCertificateFinal: surat sudah VALID dan tidak boleh diganti.
-	ErrCertificateFinal = errors.New("certificate already valid")
 	// ErrCertificateReviewed: surat sudah pernah dinilai admin.
 	ErrCertificateReviewed = errors.New("certificate already reviewed")
 	// ErrDuplicateActive: sudah ada surat aktif pada pengajuan yang sama.
@@ -77,15 +75,12 @@ func (r *leaveAttachmentRepository) LockPendingForUpdate(ctx context.Context, le
 // hasil "stale" berarti pengajuan belum punya surat sama sekali.
 const lockActiveQuery = `
 	SELECT
-		(SELECT status FROM leave_requests WHERE id = $1) AS status,
+		(SELECT 1 FROM leave_attachments
+			WHERE leave_request_id = $1 AND deleted_at IS NULL
+			FOR UPDATE LIMIT 1) AS locked,
 		(SELECT id FROM leave_attachments
 			WHERE leave_request_id = $1 AND deleted_at IS NULL
-			ORDER BY id DESC LIMIT 1) AS stale
-	FROM (
-		SELECT 1 FROM leave_attachments
-		WHERE leave_request_id = $1 AND deleted_at IS NULL
-		FOR UPDATE
-	) AS locked`
+			ORDER BY created_at DESC LIMIT 1) AS stale`
 
 // FetchActiveForUpdate mengunci baris surat pengajuan lalu MENGULANG pembacaan
 // pada snapshot baru. Snapshot baru inilah yang membuat keputusan "surat sudah
@@ -98,8 +93,8 @@ const lockActiveQuery = `
 func (r *leaveAttachmentRepository) FetchActiveForUpdate(ctx context.Context, leaveRequestID uuid.UUID) (*models.LeaveAttachment, error) {
 	db := TxFrom(ctx, r.db)
 	var lock struct {
-		Status models.RequestStatus `gorm:"column:status"`
-		Stale  *uuid.UUID           `gorm:"column:stale"`
+		Locked bool       `gorm:"column:locked"`
+		Stale  *uuid.UUID `gorm:"column:stale"`
 	}
 	if err := db.Raw(lockActiveQuery, leaveRequestID).Scan(&lock).Error; err != nil {
 		return nil, fmt.Errorf("lock active attachment: %w", err)
@@ -116,7 +111,7 @@ func (r *leaveAttachmentRepository) FetchActiveForUpdate(ctx context.Context, le
 			deleted_at, deleted_by, replaced_by_attachment_id, created_at
 		FROM leave_attachments
 		WHERE leave_request_id = ? AND deleted_at IS NULL
-		ORDER BY id DESC LIMIT 1`, leaveRequestID).Scan(&a).Error
+		ORDER BY created_at DESC LIMIT 1`, leaveRequestID).Scan(&a).Error
 	if err != nil {
 		return nil, fmt.Errorf("fetch active attachment: %w", err)
 	}

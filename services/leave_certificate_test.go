@@ -348,5 +348,5 @@ func TestReviewCertificate_RejectsStaleCertificate(t *testing.T) {
 		Status: models.CertificateValid,
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "INVALID_STATUS_TRANSITION")
+	assert.Contains(t, err.Error(), "CERTIFICATE_REPLACED_CONCURRENTLY")
 }

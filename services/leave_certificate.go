@@ -104,9 +104,6 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 		} else if err != nil {
 			return err
 		}
-		if _, err := s.attach.LockPendingForUpdate(ctx, lr.ID); err != nil {
-			return err
-		}
 
 		// Surat VALID bersifat final (PRD 5.3); menggantinya akan menghapus
 		// bukti yang sudah diverifikasi admin dan mereset penilaian.
@@ -254,23 +251,15 @@ func (s *LeaveService) ReviewCertificate(ctx context.Context, in ReviewCertifica
 		// lebih dulu, baru status pengajuan dan saldo.
 		active, err := s.attach.FetchActiveForUpdate(ctx, in.LeaveID)
 		if errors.Is(err, repository.ErrNotFound) {
-			return apperror.Conflict("INVALID_STATUS_TRANSITION",
-				"Surat sudah diganti dan tidak lagi aktif")
+			return apperror.Conflict("CERTIFICATE_REPLACED_CONCURRENTLY",
+				"Surat sudah diganti dan tidak lagi aktif. Muat ulang lalu coba lagi.")
 		}
 		if err != nil {
 			return err
-		}
-		hasPending, err := s.attach.LockPendingForUpdate(ctx, in.LeaveID)
-		if err != nil {
-			return err
-		}
-		if !hasPending {
-			return apperror.Conflict("INVALID_STATUS_TRANSITION",
-				"Surat sudah diganti dan tidak lagi aktif")
 		}
 		if active.ID != in.AttachmentID {
-			return apperror.Conflict("INVALID_STATUS_TRANSITION",
-				"Surat sudah diganti dan tidak lagi aktif")
+			return apperror.Conflict("CERTIFICATE_REPLACED_CONCURRENTLY",
+				"Surat sudah diganti dan tidak lagi aktif. Muat ulang lalu coba lagi.")
 		}
 		if active.ReviewStatus == models.CertificateValid {
 			return apperror.Conflict("CERTIFICATE_ALREADY_VALID",
@@ -289,8 +278,8 @@ func (s *LeaveService) ReviewCertificate(ctx context.Context, in ReviewCertifica
 
 		if err := s.attach.MarkReviewed(ctx, in.AttachmentID, in.Status, in.Note, in.AdminID); err != nil {
 			if errors.Is(err, repository.ErrCertificateReviewed) {
-				return apperror.Conflict("INVALID_STATUS_TRANSITION",
-					"Surat sudah pernah dinilai atau sudah diganti")
+				return apperror.Conflict("CERTIFICATE_REPLACED_CONCURRENTLY",
+					"Surat berubah saat dinilai. Muat ulang lalu coba lagi.")
 			}
 			return err
 		}
