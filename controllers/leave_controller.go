@@ -389,6 +389,57 @@ func (h *LeaveController) AdminReviewCertificate(c fiber.Ctx) error {
 	return c.JSON(response.Success(res))
 }
 
+func (h *LeaveController) DownloadCertificate(c fiber.Ctx) error {
+	actor, ok := middleware.GetAuthUser(c)
+	if !ok {
+		return apperror.Unauthorized("")
+	}
+	leaveID, err := parseUUIDParam(c, "id")
+	if err != nil {
+		return err
+	}
+	attachmentID, err := parseUUIDParam(c, "attachmentId")
+	if err != nil {
+		return err
+	}
+	stream, err := h.leave.DownloadCertificate(c.Context(), actor.ID, models.Role(actor.Role), leaveID, attachmentID)
+	if err != nil {
+		return err
+	}
+	c.Set(fiber.HeaderContentType, stream.MimeType)
+	c.Set(fiber.HeaderContentDisposition, "inline")
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set(fiber.HeaderCacheControl, "private, no-store")
+	if stream.Size > 0 {
+		return c.SendStream(stream.Body, int(stream.Size))
+	}
+	return c.SendStream(stream.Body)
+}
+
+func (h *LeaveController) AdminRecalculate(c fiber.Ctx) error {
+	actor, ok := middleware.GetAuthUser(c)
+	if !ok {
+		return apperror.Unauthorized("")
+	}
+	var req dto.RecalculateLeaveRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		return apperror.Validation([]apperror.FieldError{{Field: "body", Message: "Format JSON tidak valid"}})
+	}
+	if err := utils.Validate(&req); err != nil {
+		return err
+	}
+	res, err := h.leave.Recalculate(c.Context(), services.RecalculateInput{
+		AdminID:                actor.ID,
+		Year:                   req.Year,
+		UserID:                 req.UserID,
+		ConfirmNegativeBalance: req.ConfirmNegativeBalance,
+	})
+	if err != nil {
+		return err
+	}
+	return c.JSON(response.Success(res))
+}
+
 func (h *LeaveController) mapLeaveList(rows []models.LeaveRequest, admin bool) []dto.LeaveRequestResponse {
 	out := make([]dto.LeaveRequestResponse, 0, len(rows))
 	for i := range rows {
@@ -428,9 +479,6 @@ func utcOrNil(t *time.Time) *time.Time {
 	return &u
 }
 
-// parseDate membaca tanggal langganan dalam zona aplikasi (WIB). Memakai
-// time.Parse langsung akan menghasilkan UTC sehingga "hari ini" terbaca
-// sebagai kemarin dan validasi backdate meleset satu hari.
 func (h *LeaveController) parseDate(raw, field string) (time.Time, error) {
 	t, err := time.ParseInLocation("2006-01-02", raw, h.loc)
 	if err != nil {

@@ -149,22 +149,15 @@ type LeaveRequestRepository interface {
 	FindActiveByUser(ctx context.Context, userID uuid.UUID) ([]models.LeaveRequest, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, from models.RequestStatus, patch map[string]any) (bool, error)
 	UpdateDeducted(ctx context.Context, id uuid.UUID, deducted int) error
-	// UpdateDeductedActive hanya menulis bila pengajuan masih PENDING/APPROVED.
 	UpdateDeductedActive(ctx context.Context, id uuid.UUID, deducted int, now time.Time) error
-	// LockActiveStatus memastikan pengajuan masih aktif dan transaksi ini
-	// memegang barisnya, sehingga pembatalan bersamaan tidak menghasilkan
-	// penulisan status akhir yang salah.
+	UpdateRecalculatedActive(ctx context.Context, id uuid.UUID, totalDays, deductedDays int, now time.Time) error
 	LockActiveStatus(ctx context.Context, id uuid.UUID) (models.RequestStatus, error)
 	ListByUser(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error)
 	ListAll(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error)
 	ListByYear(ctx context.Context, year int) ([]models.LeaveRequest, error)
 	CancelPendingByUser(ctx context.Context, userID uuid.UUID, reason models.CancelReason, now time.Time) (int64, error)
 	MarkDuplicate(ctx context.Context, id uuid.UUID) error
-	// ListOverlapping mengambil cuti aktif rekan lain pada rentang beririsan.
-	// UserName hanya dipakai untuk tampilan admin.
 	ListOverlapping(ctx context.Context, excludeUserID uuid.UUID, start, end time.Time) ([]OverlappingLeave, error)
-	// SetTxToken menandai transaction sebagai pemanggil sah sehingga trigger
-	// bob.tx_token mengizinkan penulisan deducted_days dan leave_attachments.
 	SetTxToken(ctx context.Context) error
 }
 
@@ -200,8 +193,6 @@ func (r *leaveRequestRepository) MarkDuplicate(ctx context.Context, id uuid.UUID
 }
 
 func (r *leaveRequestRepository) SetTxToken(ctx context.Context) error {
-	// SET LOCAL tidak menerima bind parameter ($1), jadi nilainya disisipkan
-	// sebagai literal. Nilai adalah UUID yang dibuat sendiri, bukan input user.
 	token := uuid.NewString()
 	if err := TxFrom(ctx, r.db).Exec(`SET LOCAL bob.tx_token = '` + token + `'`).Error; err != nil {
 		return fmt.Errorf("set tx token: %w", err)
@@ -239,7 +230,6 @@ type leaveRequestRepository struct{ db *gorm.DB }
 
 func (r *leaveRequestRepository) Create(ctx context.Context, lr *models.LeaveRequest) error {
 	if err := TxFrom(ctx, r.db).Create(lr).Error; err != nil {
-		// Pesan constraint EXCLUDE PostgreSQL; dipetakan di service.
 		if isOverlapError(err) {
 			return ErrOverlap
 		}
@@ -295,14 +285,6 @@ func (r *leaveRequestRepository) UpdateDeducted(ctx context.Context, id uuid.UUI
 	return nil
 }
 
-// UpdateDeductedActive mengubah cache deducted_days hanya bila pengajuan masih
-// berjalan. Pembatalan bisa terjadi bersamaan dengan penilaian surat; tanpa
-// syarat status, nilai cache bisa ditulis ulang ke pengajuan yang sudah
-// CANCELLED/REJECTED dan membuat saldo terpakai kembali.
-//
-// GORM tidak mengirim UPDATE bila nilai tidak berubah, sehingga RowsAffected 0
-// tidak boleh dianggap sebagai kegagalan; keberadaan baris sudah dipastikan
-// LockActiveStatus di dalam transaksi yang sama.
 func (r *leaveRequestRepository) UpdateDeductedActive(ctx context.Context, id uuid.UUID, deducted int, now time.Time) error {
 	err := TxFrom(ctx, r.db).Model(&models.LeaveRequest{}).
 		Where("id = ? AND status IN ?", id, activeStatuses()).
@@ -313,14 +295,25 @@ func (r *leaveRequestRepository) UpdateDeductedActive(ctx context.Context, id uu
 	return nil
 }
 
+func (r *leaveRequestRepository) UpdateRecalculatedActive(ctx context.Context, id uuid.UUID, totalDays, deductedDays int, now time.Time) error {
+	err := TxFrom(ctx, r.db).Model(&models.LeaveRequest{}).
+		Where("id = ? AND status IN ?", id, activeStatuses()).
+		Updates(map[string]any{
+			"total_days":    totalDays,
+			"deducted_days": deductedDays,
+			"updated_at":    now,
+		}).Error
+	if err != nil {
+		return fmt.Errorf("update recalculated leave: %w", err)
+	}
+	return nil
+}
+
 // activeStatuses mengembalikan status yang masih mengonsumsi kuota.
 func activeStatuses() []models.RequestStatus {
 	return []models.RequestStatus{models.StatusPending, models.StatusApproved}
 }
 
-// LockActiveStatus mengunci baris pengajuan dan memastikan statusnya masih
-// aktif. FOR UPDATE menyerialkan dengan pembatalan; setelah pembatalan commit,
-// transaksi ini membaca status terbaru dan menolak melanjutkan.
 func (r *leaveRequestRepository) LockActiveStatus(ctx context.Context, id uuid.UUID) (models.RequestStatus, error) {
 	var status models.RequestStatus
 	err := TxFrom(ctx, r.db).Raw(`
