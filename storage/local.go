@@ -33,9 +33,11 @@ func (l *LocalStorage) resolve(publicID string) (string, error) {
 	if publicID == "" {
 		return "", ErrInvalidPublicID
 	}
-	// Tolak separator di awal secara eksplisit: filepath.IsAbs("/etc/passwd")
-	// bernilai false di Windows sehingga tidak cukup sebagai satu-satunya cek.
-	if strings.HasPrefix(publicID, "/") || strings.HasPrefix(publicID, `\`) {
+	// Tolak separator di awal, backslash, dan prefix drive Windows di semua OS
+	// agar path traversal gaya Windows juga ditolak saat berjalan di Linux.
+	if strings.HasPrefix(publicID, "/") ||
+		strings.Contains(publicID, `\`) ||
+		(len(publicID) >= 2 && publicID[1] == ':') {
 		return "", ErrInvalidPublicID
 	}
 	clean := filepath.Clean(filepath.FromSlash(publicID))
