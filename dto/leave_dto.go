@@ -88,3 +88,9 @@ type CertificateDTO struct {
 	ReviewedAt   *time.Time `json:"reviewed_at"`
 	CreatedAt    time.Time  `json:"created_at"`
 }
+
+type RecalculateLeaveRequest struct {
+	Year                   int        `json:"year" validate:"required,min=2020,max=2100"`
+	UserID                 *uuid.UUID `json:"user_id"`
+	ConfirmNegativeBalance bool       `json:"confirm_negative_balance"`
+}

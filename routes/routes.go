@@ -60,11 +60,13 @@ func registerLeaveRoutes(api fiber.Router, d Deps) {
 	user.Get("/requests/me", d.Leave.ListMine)
 	user.Get("/requests/:id", d.Leave.Get)
 	user.Post("/requests/:id/certificates", d.Leave.UpsertCertificate)
+	user.Get("/requests/:id/certificates/:attachmentId", d.Leave.DownloadCertificate)
 	user.Patch("/requests/:id/cancel", d.Leave.CancelMine)
 
 	adminLeave := api.Group("/admin/leave", d.AuthMiddleware, d.MustChange,
 		middleware.RequireRole(string(models.RoleAdmin)))
 	adminLeave.Get("/requests", d.Leave.AdminList)
+	adminLeave.Post("/requests/recalculate", d.Leave.AdminRecalculate)
 	adminLeave.Patch("/requests/:id/approve", d.Leave.AdminApprove)
 	adminLeave.Patch("/requests/:id/reject", d.Leave.AdminReject)
 	adminLeave.Patch("/requests/:id/cancel", d.Leave.AdminCancel)

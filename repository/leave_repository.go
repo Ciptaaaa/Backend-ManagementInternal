@@ -16,6 +16,9 @@ import (
 var (
 	ErrOverlap          = errors.New("leave overlap")
 	ErrLeaveTypeMissing = errors.New("leave type not configured")
+	// ErrInvalidStatus = baris berubah status/terhapus di tengah transaksi.
+	// Dipakai update bersyarat agar perubahan ditolak, bukan diam-diam menimpa.
+	ErrInvalidStatus = errors.New("leave request status changed")
 )
 
 type LeaveTypeRepository interface {
@@ -146,16 +149,15 @@ type LeaveRequestRepository interface {
 	FindActiveByUser(ctx context.Context, userID uuid.UUID) ([]models.LeaveRequest, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, from models.RequestStatus, patch map[string]any) (bool, error)
 	UpdateDeducted(ctx context.Context, id uuid.UUID, deducted int) error
+	UpdateDeductedActive(ctx context.Context, id uuid.UUID, deducted int, now time.Time) error
+	UpdateRecalculatedActive(ctx context.Context, id uuid.UUID, totalDays, deductedDays int, now time.Time) error
+	LockActiveStatus(ctx context.Context, id uuid.UUID) (models.RequestStatus, error)
 	ListByUser(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error)
 	ListAll(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error)
 	ListByYear(ctx context.Context, year int) ([]models.LeaveRequest, error)
 	CancelPendingByUser(ctx context.Context, userID uuid.UUID, reason models.CancelReason, now time.Time) (int64, error)
 	MarkDuplicate(ctx context.Context, id uuid.UUID) error
-	// ListOverlapping mengambil cuti aktif rekan lain pada rentang beririsan.
-	// UserName hanya dipakai untuk tampilan admin.
 	ListOverlapping(ctx context.Context, excludeUserID uuid.UUID, start, end time.Time) ([]OverlappingLeave, error)
-	// SetTxToken menandai transaction sebagai pemanggil sah sehingga trigger
-	// bob.tx_token mengizinkan penulisan deducted_days dan leave_attachments.
 	SetTxToken(ctx context.Context) error
 }
 
@@ -191,8 +193,6 @@ func (r *leaveRequestRepository) MarkDuplicate(ctx context.Context, id uuid.UUID
 }
 
 func (r *leaveRequestRepository) SetTxToken(ctx context.Context) error {
-	// SET LOCAL tidak menerima bind parameter ($1), jadi nilainya disisipkan
-	// sebagai literal. Nilai adalah UUID yang dibuat sendiri, bukan input user.
 	token := uuid.NewString()
 	if err := TxFrom(ctx, r.db).Exec(`SET LOCAL bob.tx_token = '` + token + `'`).Error; err != nil {
 		return fmt.Errorf("set tx token: %w", err)
@@ -230,7 +230,6 @@ type leaveRequestRepository struct{ db *gorm.DB }
 
 func (r *leaveRequestRepository) Create(ctx context.Context, lr *models.LeaveRequest) error {
 	if err := TxFrom(ctx, r.db).Create(lr).Error; err != nil {
-		// Pesan constraint EXCLUDE PostgreSQL; dipetakan di service.
 		if isOverlapError(err) {
 			return ErrOverlap
 		}
@@ -284,6 +283,50 @@ func (r *leaveRequestRepository) UpdateDeducted(ctx context.Context, id uuid.UUI
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (r *leaveRequestRepository) UpdateDeductedActive(ctx context.Context, id uuid.UUID, deducted int, now time.Time) error {
+	err := TxFrom(ctx, r.db).Model(&models.LeaveRequest{}).
+		Where("id = ? AND status IN ?", id, activeStatuses()).
+		Updates(map[string]any{"deducted_days": deducted, "updated_at": now}).Error
+	if err != nil {
+		return fmt.Errorf("update deducted days: %w", err)
+	}
+	return nil
+}
+
+func (r *leaveRequestRepository) UpdateRecalculatedActive(ctx context.Context, id uuid.UUID, totalDays, deductedDays int, now time.Time) error {
+	err := TxFrom(ctx, r.db).Model(&models.LeaveRequest{}).
+		Where("id = ? AND status IN ?", id, activeStatuses()).
+		Updates(map[string]any{
+			"total_days":    totalDays,
+			"deducted_days": deductedDays,
+			"updated_at":    now,
+		}).Error
+	if err != nil {
+		return fmt.Errorf("update recalculated leave: %w", err)
+	}
+	return nil
+}
+
+// activeStatuses mengembalikan status yang masih mengonsumsi kuota.
+func activeStatuses() []models.RequestStatus {
+	return []models.RequestStatus{models.StatusPending, models.StatusApproved}
+}
+
+func (r *leaveRequestRepository) LockActiveStatus(ctx context.Context, id uuid.UUID) (models.RequestStatus, error) {
+	var status models.RequestStatus
+	err := TxFrom(ctx, r.db).Raw(`
+		SELECT status FROM leave_requests
+		WHERE id = ? AND status IN ('PENDING', 'APPROVED')
+		FOR UPDATE`, id).Scan(&status).Error
+	if err != nil {
+		return "", fmt.Errorf("lock active leave status: %w", err)
+	}
+	if status != models.StatusPending && status != models.StatusApproved {
+		return "", ErrInvalidStatus
+	}
+	return status, nil
 }
 
 func (r *leaveRequestRepository) ListByUser(ctx context.Context, f ListLeaveFilter) ([]models.LeaveRequest, int64, error) {
