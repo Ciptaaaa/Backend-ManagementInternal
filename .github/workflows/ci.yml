@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [development, main]
+  pull_request:
+    branches: [development, main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: management_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Check formatting
+        run: |
+          UNFMT=$(gofmt -l .)
+          if [ -n "$UNFMT" ]; then
+            echo "File belum terformat:"
+            echo "$UNFMT"
+            exit 1
+          fi
+
+      - name: Vet and build
+        run: |
+          go vet ./...
+          go build ./...
+
+      - name: Unit tests
+        run: go test -race ./...
+
+      - name: Run migrations & integration tests
+        env:
+          TEST_DB_URL: postgres://postgres:testpassword@localhost:5432/management_test?sslmode=disable
+        run: |
+          go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.1
+          migrate -path database/migrations -database "$TEST_DB_URL" up
+          go test -tags=integration ./tests/integration/... -v
