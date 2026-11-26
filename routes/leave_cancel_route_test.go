@@ -65,6 +65,10 @@ func (s *stubLeaveReqs) ListByYear(context.Context, int) ([]models.LeaveRequest,
 	return nil, nil
 }
 
+func (s *stubLeaveReqs) UpdateRecalculatedActive(context.Context, uuid.UUID, int, int, time.Time) error {
+	return nil
+}
+
 func (s *stubLeaveReqs) CancelPendingByUser(context.Context, uuid.UUID, models.CancelReason, time.Time) (int64, error) {
 	return 0, nil
 }

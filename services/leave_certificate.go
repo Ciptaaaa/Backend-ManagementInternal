@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/google/uuid"
 
@@ -13,14 +14,6 @@ import (
 	"github.com/Ciptaaaa/Backend-ManagementInternal/utils/apperror"
 )
 
-// UpsertCertificate melampirkan atau MENGGANTI surat dokter. Satu surat aktif
-// per pengajuan: surat lama di-soft-delete lalu file-nya dihapus setelah commit.
-//
-// Pemeriksaan keputusan (pengajuan masih aktif, surat belum VALID, belum ada
-// penggantian bersamaan) dilakukan di dalam transaksi SETELAH baris surat aktif
-// dikunci. Membaca nilai itu di luar transaksi membuka dua celah: dua request
-// sama-sama melihat "belum ada surat" lalu sama-sama upload (satu file yatim),
-// dan surat yang baru dinilai VALID admin bisa tergantikan.
 func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID uuid.UUID, file FileUpload) (*models.LeaveAttachment, error) {
 	lr, err := s.leaveReqs.FindByID(ctx, leaveID)
 	if err != nil {
@@ -49,9 +42,6 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 			"Batas waktu unggah surat sudah lewat")
 	}
 
-	// Pre-check cepat agar surat yang jelas final tidak perlu diunggah sama
-	// sekali (hemat biaya storage). Pemeriksaan yang mengikat tetap di dalam
-	// transaksi, karena status bisa berubah sebelum upload selesai.
 	current, err := s.attach.FindActiveByRequest(ctx, leaveID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return nil, err
@@ -95,9 +85,6 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 			return err
 		}
 
-		// Kunci baris surat pengajuan ini SEDINI MUNGKIN. Penguncian inilah yang
-		// menyerialkan unggah, ganti, dan penilaian surat untuk pengajuan yang
-		// sama; tanpa itu, dua request bisa sama-sama melihat "belum ada surat".
 		active, err := s.attach.FetchActiveForUpdate(ctx, lr.ID)
 		if errors.Is(err, repository.ErrNotFound) {
 			active = nil
@@ -105,8 +92,6 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 			return err
 		}
 
-		// Surat VALID bersifat final (PRD 5.3); menggantinya akan menghapus
-		// bukti yang sudah diverifikasi admin dan mereset penilaian.
 		if active != nil && active.ReviewStatus == models.CertificateValid {
 			return apperror.Conflict("CERTIFICATE_ALREADY_VALID",
 				"Surat sudah dinyatakan valid dan tidak dapat diganti")
@@ -138,8 +123,6 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 			CreatedAt:       now,
 		}
 		if previous != nil {
-			// Hapus hanya baris yang sudah dikunci; baris lama tetap tersimpan
-			// (soft delete) untuk jejak audit.
 			if err := s.attach.SoftDeleteActive(ctx, previous.ID, actorID, att.ID); err != nil {
 				return err
 			}
@@ -148,9 +131,6 @@ func (s *LeaveService) UpsertCertificate(ctx context.Context, actorID, leaveID u
 			return err
 		}
 		newID = att.ID
-
-		// Surat baru PENDING_REVIEW dianggap sah sementara sehingga potongan
-		// menjadi 0 sampai admin menilainya INVALID (PRD 5.3).
 		if err := s.leaveReqs.UpdateDeductedActive(ctx, lr.ID, 0, now); err != nil {
 			return leaveActiveStatusError(err)
 		}
@@ -217,8 +197,6 @@ type ReviewCertificateResult struct {
 	IsNegative     bool `json:"is_negative"`
 }
 
-// ReviewCertificate menilai surat VALID atau INVALID. INVALID mengembalikan
-// potongan kuota; bila saldo menjadi minus wajib konfirmasi admin.
 func (s *LeaveService) ReviewCertificate(ctx context.Context, in ReviewCertificateInput) (*ReviewCertificateResult, error) {
 	if in.Status != models.CertificateValid && in.Status != models.CertificateInvalid {
 		return nil, apperror.Validation([]apperror.FieldError{{
@@ -234,8 +212,6 @@ func (s *LeaveService) ReviewCertificate(ctx context.Context, in ReviewCertifica
 	if err != nil {
 		return nil, notFoundOr(err, "Pengajuan tidak ditemukan")
 	}
-	// Pemisahan tugas: admin tidak boleh menilai surat pengajuannya sendiri,
-	// karena penilaian menentukan apakah kuotanya terpotong.
 	if lr.UserID == in.AdminID {
 		return nil, apperror.Forbidden("Anda tidak dapat menilai surat pengajuan sendiri")
 	}
@@ -247,8 +223,6 @@ func (s *LeaveService) ReviewCertificate(ctx context.Context, in ReviewCertifica
 			return err
 		}
 
-		// Urutan lock sama dengan UpsertCertificate: baris surat pengajuan
-		// lebih dulu, baru status pengajuan dan saldo.
 		active, err := s.attach.FetchActiveForUpdate(ctx, in.LeaveID)
 		if errors.Is(err, repository.ErrNotFound) {
 			return apperror.Conflict("CERTIFICATE_REPLACED_CONCURRENTLY",
@@ -335,9 +309,46 @@ func (s *LeaveService) ReviewCertificate(ctx context.Context, in ReviewCertifica
 	return &result, nil
 }
 
-// leaveActiveStatusError memetakan pengajuan yang berubah status di tengah
-// transaksi (mis. dibatalkan bersamaan) menjadi konflik, bukan menulis status
-// akhir yang salah.
+type CertificateStream struct {
+	Body     io.ReadCloser
+	MimeType string
+	Size     int64
+}
+
+func (s *LeaveService) DownloadCertificate(ctx context.Context, actorID uuid.UUID, role models.Role, leaveID, attachmentID uuid.UUID) (*CertificateStream, error) {
+	lr, err := s.leaveReqs.FindByID(ctx, leaveID)
+	if err != nil {
+		return nil, notFoundOr(err, "Pengajuan tidak ditemukan")
+	}
+	if role != models.RoleAdmin && lr.UserID != actorID {
+		return nil, apperror.NotFound("Pengajuan tidak ditemukan")
+	}
+	att, err := s.attach.FindActiveByID(ctx, leaveID, attachmentID)
+	if err != nil {
+		return nil, notFoundOr(err, "Surat tidak ditemukan")
+	}
+	rc, meta, err := s.files.Open(ctx, storage.FileRef{
+		PublicID:     att.StoragePublicID,
+		ResourceType: att.ResourceType,
+	})
+	if err != nil {
+		return nil, storageError(err)
+	}
+	mime := meta.MimeType
+	if mime == "" {
+		mime = att.MimeType
+	}
+	size := meta.Size
+	if size <= 0 {
+		size = att.SizeBytes
+	}
+	return &CertificateStream{
+		Body:     rc,
+		MimeType: mime,
+		Size:     size,
+	}, nil
+}
+
 func leaveActiveStatusError(err error) error {
 	if errors.Is(err, repository.ErrInvalidStatus) {
 		return apperror.Conflict("INVALID_STATUS_TRANSITION",
