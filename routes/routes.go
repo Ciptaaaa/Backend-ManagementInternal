@@ -14,6 +14,7 @@ type Deps struct {
 	Users          *controllers.UserController
 	Leave          *controllers.LeaveController
 	Holiday        *controllers.HolidayController
+	Reimbursement  *controllers.ReimbursementController
 	AuthMiddleware fiber.Handler
 	MustChange     fiber.Handler
 	LoginLimiter   fiber.Handler
@@ -48,6 +49,9 @@ func Register(d Deps) {
 
 	registerLeaveRoutes(api, d)
 	registerHolidayRoutes(api, d)
+	if d.Reimbursement != nil {
+		registerReimbursementRoutes(api, d)
+	}
 }
 
 func registerLeaveRoutes(api fiber.Router, d Deps) {
@@ -89,4 +93,26 @@ func registerHolidayRoutes(api fiber.Router, d Deps) {
 	admin.Post("/", d.Holiday.AdminCreate)
 	admin.Patch("/:id", d.Holiday.AdminUpdate)
 	admin.Delete("/:id", d.Holiday.AdminDelete)
+}
+
+func registerReimbursementRoutes(api fiber.Router, d Deps) {
+	authed := api.Group("", d.AuthMiddleware, d.MustChange)
+	authed.Get("/reimbursement-categories", d.Reimbursement.ListCategories)
+	authed.Post("/reimbursements", d.Reimbursement.Submit)
+	// Route statis "/me" didaftarkan sebelum "/:id".
+	authed.Get("/reimbursements/me", d.Reimbursement.ListMine)
+	authed.Get("/reimbursements/:id", d.Reimbursement.Get)
+	authed.Get("/reimbursements/:id/attachments/:attachmentId", d.Reimbursement.DownloadAttachment)
+	authed.Patch("/reimbursements/:id/cancel", d.Reimbursement.CancelMine)
+
+	admin := api.Group("/admin", d.AuthMiddleware, d.MustChange,
+		middleware.RequireRole(string(models.RoleAdmin)))
+	admin.Get("/reimbursements", d.Reimbursement.AdminList)
+	admin.Patch("/reimbursements/:id/approve", d.Reimbursement.AdminApprove)
+	admin.Patch("/reimbursements/:id/reject", d.Reimbursement.AdminReject)
+	admin.Patch("/reimbursements/:id/cancel", d.Reimbursement.AdminCancel)
+	admin.Patch("/reimbursements/:id/mark-paid", d.Reimbursement.AdminMarkPaid)
+	admin.Get("/reimbursement-categories", d.Reimbursement.AdminListCategories)
+	admin.Post("/reimbursement-categories", d.Reimbursement.AdminCreateCategory)
+	admin.Patch("/reimbursement-categories/:id", d.Reimbursement.AdminUpdateCategory)
 }
