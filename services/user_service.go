@@ -19,6 +19,7 @@ type UserService struct {
 	users     repository.UserRepository
 	tokens    repository.RefreshTokenRepository
 	leaveReqs repository.LeaveRequestRepository
+	reimbs    repository.ReimbursementRepository
 	tx        repository.TxManager
 	audit     *AuditService
 	clock     Clock
@@ -29,6 +30,7 @@ type UserDeps struct {
 	Users     repository.UserRepository
 	Tokens    repository.RefreshTokenRepository
 	LeaveReqs repository.LeaveRequestRepository
+	Reimbs    repository.ReimbursementRepository
 	Tx        repository.TxManager
 	Audit     *AuditService
 	Clock     Clock
@@ -40,6 +42,7 @@ func NewUserService(d UserDeps) *UserService {
 		users:     d.Users,
 		tokens:    d.Tokens,
 		leaveReqs: d.LeaveReqs,
+		reimbs:    d.Reimbs,
 		tx:        d.Tx,
 		audit:     d.Audit,
 		clock:     d.Clock,
@@ -234,6 +237,24 @@ func (s *UserService) SetActive(ctx context.Context, id uuid.UUID, active bool, 
 						EntityType: "user",
 						EntityID:   &user.ID,
 						Metadata:   map[string]any{"cancelled_count": cancelled},
+						IP:         ip,
+					}); err != nil {
+						return err
+					}
+				}
+			}
+			if s.reimbs != nil {
+				cancelledReimb, err := s.reimbs.CancelPendingByUser(ctx, id, models.CancelUserDeactivated, now)
+				if err != nil {
+					return err
+				}
+				if cancelledReimb > 0 {
+					if err := s.audit.Record(ctx, AuditInput{
+						ActorID:    &actorID,
+						Action:     models.AuditReimbursementCancelledOnDeact,
+						EntityType: "user",
+						EntityID:   &user.ID,
+						Metadata:   map[string]any{"cancelled_count": cancelledReimb},
 						IP:         ip,
 					}); err != nil {
 						return err
