@@ -327,6 +327,9 @@ func (s *LeaveService) DownloadCertificate(ctx context.Context, actorID uuid.UUI
 	if err != nil {
 		return nil, notFoundOr(err, "Surat tidak ditemukan")
 	}
+	if att.PurgedAt != nil {
+		return nil, apperror.New("ATTACHMENT_PURGED", "Surat telah dihapus sesuai kebijakan retensi", 410)
+	}
 	rc, meta, err := s.files.Open(ctx, storage.FileRef{
 		PublicID:     att.StoragePublicID,
 		ResourceType: att.ResourceType,

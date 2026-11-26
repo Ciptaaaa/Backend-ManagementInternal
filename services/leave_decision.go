@@ -104,6 +104,11 @@ func (s *LeaveService) Approve(ctx context.Context, in DecideInput) (*models.Lea
 	if err != nil {
 		return nil, err
 	}
+	if s.notif != nil {
+		s.notif.EnqueueBestEffort(ctx, models.NotifLeaveDecided, lr.UserID, "leave_request", lr.ID, map[string]any{
+			"status": models.StatusApproved,
+		})
+	}
 	return s.leaveReqs.FindByID(ctx, lr.ID)
 }
 
@@ -146,6 +151,12 @@ func (s *LeaveService) Reject(ctx context.Context, in DecideInput) (*models.Leav
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.notif != nil {
+		s.notif.EnqueueBestEffort(ctx, models.NotifLeaveDecided, lr.UserID, "leave_request", lr.ID, map[string]any{
+			"status": models.StatusRejected,
+			"note":   in.Note,
+		})
 	}
 	return s.leaveReqs.FindByID(ctx, lr.ID)
 }
