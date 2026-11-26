@@ -18,6 +18,7 @@ type Repos struct {
 	LeaveAttach  LeaveAttachmentRepository
 	Holiday      HolidayRepository
 	HolidayAdmin HolidayAdminRepository
+	RateLimit    RateLimitRepository
 }
 
 func New(db *gorm.DB) *Repos {
@@ -35,6 +36,7 @@ func New(db *gorm.DB) *Repos {
 		LeaveAttach:  &leaveAttachmentRepository{db: db},
 		Holiday:      &holidayRepository{db: db},
 		HolidayAdmin: &holidayAdminRepository{db: db},
+		RateLimit:    &rateLimitRepository{db: db},
 	}
 }
 

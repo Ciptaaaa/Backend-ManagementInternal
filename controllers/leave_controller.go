@@ -281,9 +281,8 @@ func (h *LeaveController) CancelMine(c fiber.Ctx) error {
 		return err
 	}
 	lr, err := h.leave.CancelByOwner(c.Context(), services.CancelInput{
-		ActorID:   actor.ID,
-		ActorRole: models.Role(actor.Role),
-		LeaveID:   id,
+		ActorID: actor.ID,
+		LeaveID: id,
 	})
 	if err != nil {
 		return err

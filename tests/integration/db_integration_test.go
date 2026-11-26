@@ -1,15 +1,3 @@
-//go:build integration
-
-// Package integration_test menguji perilaku yang hanya terbukti di PostgreSQL
-// sungguhan: constraint, trigger, rollback, dan konkurensi.
-//
-// Jalankan dengan build tag dan TEST_DB_URL, contoh:
-//
-//	TEST_DB_URL="postgres://user:pass@localhost:5432/db_test?sslmode=disable" \
-//	  go test -tags=integration ./tests/integration/...
-//
-// Skema harus sudah dimigrasi (migrate up). Setiap test memakai transaksi
-// yang selalu di-rollback agar database tidak terisi data uji.
 package integration_test
 
 import (
@@ -121,20 +109,30 @@ func seedFixture(t *testing.T, tx *gorm.DB) fixture {
 	return f
 }
 
+func withServiceToken(t *testing.T, tx *gorm.DB, fn func()) {
+	t.Helper()
+	require.NoError(t, tx.Exec(`SELECT set_config('bob.tx_token', ?, true)`, uuid.NewString()).Error)
+	defer func() {
+		require.NoError(t, tx.Exec(`RESET bob.tx_token`).Error)
+	}()
+	fn()
+}
+
 func insertLeave(t *testing.T, tx *gorm.DB, id, userID, typeID, chargedID uuid.UUID,
 	start, end string, totalDays, deducted int, status string) {
 	t.Helper()
-	require.NoError(t, tx.Exec(`
-		INSERT INTO leave_requests (id, user_id, leave_type_id, charged_leave_type_id,
-			leave_year, start_date, end_date, total_days, deducted_days, reason, status,
-			cancelled_at, cancel_reason)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'uji', ?,
-			CASE WHEN ? = 'CANCELLED' THEN now() ELSE NULL END,
-			CASE WHEN ? = 'CANCELLED' THEN 'ADMIN_CANCELLED' ELSE NULL END)`,
-		id, userID, typeID, chargedID, time.Now().Year(), start, end, totalDays, deducted, status,
-		status, status).Error)
+	withServiceToken(t, tx, func() {
+		require.NoError(t, tx.Exec(`
+			INSERT INTO leave_requests (id, user_id, leave_type_id, charged_leave_type_id,
+				leave_year, start_date, end_date, total_days, deducted_days, reason, status,
+				cancelled_at, cancel_reason)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'uji', ?,
+				CASE WHEN ? = 'CANCELLED' THEN now() ELSE NULL END,
+				CASE WHEN ? = 'CANCELLED' THEN 'ADMIN_CANCELLED' ELSE NULL END)`,
+			id, userID, typeID, chargedID, time.Now().Year(), start, end, totalDays, deducted, status,
+			status, status).Error)
+	})
 }
-
 func TestOverlapConstraint_RejectsIntersectingActiveLeave(t *testing.T) {
 	db := openDB(t)
 	inTx(t, db, func(tx *gorm.DB) {
@@ -211,6 +209,15 @@ func TestAttachmentTrigger_RequiresTxToken(t *testing.T) {
 				uuid.New(), reqID, f.userA, uuid.NewString()).Error
 		}
 
+		var isNull bool
+		var val string
+		require.NoError(t, tx.Raw(`SELECT current_setting('bob.tx_token', true) IS NULL AS is_null`).Scan(&isNull).Error)
+		require.NoError(t, tx.Raw(`SELECT current_setting('bob.tx_token', true) AS val`).Scan(&val).Error)
+		t.Logf("DEBUG isNull=%v val=%q", isNull, val)
+		var inTx bool
+		require.NoError(t, tx.Raw(`SELECT txid_current_if_assigned() IS NOT NULL AS in_tx`).Scan(&inTx).Error)
+		t.Logf("DEBUG dalam transaksi eksplisit: %v", inTx)
+
 		// Error trigger membatalkan seluruh transaksi PostgreSQL, jadi
 		// percobaan pertama dibungkus savepoint agar transaksi bisa lanjut.
 		require.NoError(t, tx.Exec(`SAVEPOINT before_insert`).Error)
@@ -219,6 +226,31 @@ func TestAttachmentTrigger_RequiresTxToken(t *testing.T) {
 
 		require.NoError(t, tx.Exec(`SET LOCAL bob.tx_token = '`+uuid.NewString()+`'`).Error)
 		require.NoError(t, insert(), "insert dengan token harus diterima")
+	})
+}
+
+func TestDeductedDaysTrigger_BlocksInitialValueWithoutToken(t *testing.T) {
+	db := openDB(t)
+	inTx(t, db, func(tx *gorm.DB) {
+		f := seedFixture(t, tx)
+		year := time.Now().Year()
+
+		insert := func(date string) error {
+			return tx.Exec(`
+				INSERT INTO leave_requests (id, user_id, leave_type_id, charged_leave_type_id,
+					leave_year, start_date, end_date, total_days, deducted_days, reason, status)
+				VALUES (?, ?, ?, ?, ?, ?, ?, 2, 0, 'tanpa token', 'PENDING')`,
+				uuid.New(), f.userA, f.annualID, f.annualID, year, date, date).Error
+		}
+
+		require.NoError(t, tx.Exec(`SAVEPOINT before_insert`).Error)
+		require.Error(t, insert(fmt.Sprintf("%d-02-02", year)),
+			"INSERT dengan deducted_days tanpa token harus ditolak")
+		require.NoError(t, tx.Exec(`ROLLBACK TO SAVEPOINT before_insert`).Error)
+
+		require.NoError(t, tx.Exec(`SET LOCAL bob.tx_token = '`+uuid.NewString()+`'`).Error)
+		require.NoError(t, insert(fmt.Sprintf("%d-02-05", year)),
+			"INSERT dengan token harus diterima")
 	})
 }
 
