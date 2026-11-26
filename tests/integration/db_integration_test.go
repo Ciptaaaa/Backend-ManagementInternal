@@ -209,15 +209,6 @@ func TestAttachmentTrigger_RequiresTxToken(t *testing.T) {
 				uuid.New(), reqID, f.userA, uuid.NewString()).Error
 		}
 
-		var isNull bool
-		var val string
-		require.NoError(t, tx.Raw(`SELECT current_setting('bob.tx_token', true) IS NULL AS is_null`).Scan(&isNull).Error)
-		require.NoError(t, tx.Raw(`SELECT current_setting('bob.tx_token', true) AS val`).Scan(&val).Error)
-		t.Logf("DEBUG isNull=%v val=%q", isNull, val)
-		var inTx bool
-		require.NoError(t, tx.Raw(`SELECT txid_current_if_assigned() IS NOT NULL AS in_tx`).Scan(&inTx).Error)
-		t.Logf("DEBUG dalam transaksi eksplisit: %v", inTx)
-
 		// Error trigger membatalkan seluruh transaksi PostgreSQL, jadi
 		// percobaan pertama dibungkus savepoint agar transaksi bisa lanjut.
 		require.NoError(t, tx.Exec(`SAVEPOINT before_insert`).Error)
@@ -239,7 +230,7 @@ func TestDeductedDaysTrigger_BlocksInitialValueWithoutToken(t *testing.T) {
 			return tx.Exec(`
 				INSERT INTO leave_requests (id, user_id, leave_type_id, charged_leave_type_id,
 					leave_year, start_date, end_date, total_days, deducted_days, reason, status)
-				VALUES (?, ?, ?, ?, ?, ?, ?, 2, 0, 'tanpa token', 'PENDING')`,
+				VALUES (?, ?, ?, ?, ?, ?, ?, 2, 2, 'tanpa token', 'PENDING')`,
 				uuid.New(), f.userA, f.annualID, f.annualID, year, date, date).Error
 		}
 
