@@ -11,11 +11,11 @@ import (
 )
 
 type leaveReqFake struct {
-	leave       *models.LeaveRequest
-	findErr     error
-	statusCalls int
-	lastPatch   map[string]any
-	lastFrom    models.RequestStatus
+	leave            *models.LeaveRequest
+	findErr          error
+	statusCalls      int
+	lastPatch        map[string]any
+	lastFrom         models.RequestStatus
 	beforeLockStatus func(context.Context)
 
 	deductedActive int
