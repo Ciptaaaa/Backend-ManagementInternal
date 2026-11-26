@@ -73,6 +73,7 @@ func run(log *slog.Logger) error {
 		Users:     repos.User,
 		Tokens:    repos.RefreshToken,
 		LeaveReqs: repos.LeaveRequest,
+		Reimbs:    repos.Reimb,
 		Tx:        repos.Tx,
 		Audit:     auditSvc,
 		Clock:     clock,
@@ -133,6 +134,18 @@ func run(log *slog.Logger) error {
 	userCtl := controllers.NewUserController(userSvc)
 	leaveCtl := controllers.NewLeaveController(leaveSvc, loc)
 	holidayCtl := controllers.NewHolidayController(holidaySvc, loc)
+	reimbSvc := services.NewReimbursementService(services.ReimbursementDeps{
+		Cats:   repos.ReimbCat,
+		Reimbs: repos.Reimb,
+		Attach: repos.ReimbAttach,
+		Tx:     repos.Tx,
+		Audit:  auditSvc,
+		Clock:  clock,
+		Files:  fileStore,
+		Loc:    loc,
+		Env:    cfg.App.Env,
+	})
+	reimbCtl := controllers.NewReimbursementController(reimbSvc, loc)
 
 	app := fiber.New(fiber.Config{
 		// Proxy tepercaya harus didaftarkan eksplisit. Tanpa allowlist,
@@ -181,6 +194,7 @@ func run(log *slog.Logger) error {
 		Users:          userCtl,
 		Leave:          leaveCtl,
 		Holiday:        holidayCtl,
+		Reimbursement:  reimbCtl,
 		AuthMiddleware: middleware.Auth(tm, lookup),
 		MustChange:     middleware.MustChangePassword(),
 		LoginLimiter:   middleware.LoginRateLimitShared(sharedLogin),
