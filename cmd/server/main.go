@@ -18,7 +18,9 @@ import (
 	"github.com/Ciptaaaa/Backend-ManagementInternal/controllers"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/database/seeds"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/holiday"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/jobs"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/middleware"
+	"github.com/Ciptaaaa/Backend-ManagementInternal/notifier"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/repository"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/routes"
 	"github.com/Ciptaaaa/Backend-ManagementInternal/services"
@@ -91,6 +93,26 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	var emailNotifier notifier.Notifier = notifier.NoopNotifier{}
+	if smtpHost := os.Getenv("SMTP_HOST"); smtpHost != "" {
+		emailNotifier = notifier.NewSMTPEmailNotifier(notifier.SMTPConfig{
+			Host:     smtpHost,
+			Port:     firstNonEmptyEnv("SMTP_PORT", "587"),
+			Username: os.Getenv("SMTP_USER"),
+			Password: os.Getenv("SMTP_PASSWORD"),
+			From:     firstNonEmptyEnv("SMTP_FROM", "no-reply@internal.local"),
+		})
+	}
+	notifSvc := services.NewNotificationService(services.NotificationDeps{
+		Repo:     repos.Notification,
+		Users:    repos.User,
+		Tx:       repos.Tx,
+		Notifier: emailNotifier,
+		Clock:    clock,
+		Log:      log,
+		AppURL:   firstNonEmptyEnv("APP_URL", "http://localhost:3000"),
+	})
+
 	leaveSvc := services.NewLeaveService(services.LeaveDeps{
 		LeaveTypes: repos.LeaveType,
 		Balances:   repos.LeaveBalance,
@@ -99,6 +121,7 @@ func run(log *slog.Logger) error {
 		Holidays:   repos.Holiday,
 		Tx:         repos.Tx,
 		Audit:      auditSvc,
+		Notif:      notifSvc,
 		Clock:      clock,
 		Files:      fileStore,
 		Location:   loc,
@@ -140,12 +163,15 @@ func run(log *slog.Logger) error {
 		Attach: repos.ReimbAttach,
 		Tx:     repos.Tx,
 		Audit:  auditSvc,
+		Notif:  notifSvc,
 		Clock:  clock,
 		Files:  fileStore,
 		Loc:    loc,
 		Env:    cfg.App.Env,
 	})
 	reimbCtl := controllers.NewReimbursementController(reimbSvc, loc)
+	dashSvc := services.NewDashboardService(repos.Dashboard, repos.AuditLog, leaveSvc, clock, loc)
+	dashCtl := controllers.NewDashboardController(dashSvc, notifSvc)
 
 	app := fiber.New(fiber.Config{
 		// Proxy tepercaya harus didaftarkan eksplisit. Tanpa allowlist,
@@ -188,6 +214,16 @@ func run(log *slog.Logger) error {
 	sharedRefresh := middleware.NewSharedLimiter(refreshLimiter, repos.RateLimit, clock, time.Minute, log)
 	startRateLimitSweeper(context.Background(), log, sharedLogin, sharedRefresh)
 
+	if os.Getenv("SCHEDULER_ENABLED") == "true" {
+		jobs.Start(context.Background(), jobs.SchedulerDeps{
+			Log:       log,
+			Loc:       loc,
+			Notif:     notifSvc,
+			Holiday:   holidaySvc,
+			Dashboard: dashSvc,
+		})
+	}
+
 	routes.Register(routes.Deps{
 		App:            app,
 		Auth:           authCtl,
@@ -195,6 +231,7 @@ func run(log *slog.Logger) error {
 		Leave:          leaveCtl,
 		Holiday:        holidayCtl,
 		Reimbursement:  reimbCtl,
+		Dashboard:      dashCtl,
 		AuthMiddleware: middleware.Auth(tm, lookup),
 		MustChange:     middleware.MustChangePassword(),
 		LoginLimiter:   middleware.LoginRateLimitShared(sharedLogin),
@@ -255,4 +292,11 @@ func buildStorage(cfg *config.Config) (storage.FileStorage, error) {
 	default:
 		return nil, fmt.Errorf("storage driver %q tidak dikenal", cfg.Storage.Driver)
 	}
+}
+
+func firstNonEmptyEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }

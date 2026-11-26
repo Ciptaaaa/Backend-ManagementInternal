@@ -80,6 +80,26 @@ const (
 	ReimbStatusPaid      ReimbursementStatus = "PAID"
 )
 
+type NotificationKind string
+
+const (
+	NotifLeaveSubmitted       NotificationKind = "LEAVE_SUBMITTED"
+	NotifLeaveDecided         NotificationKind = "LEAVE_DECIDED"
+	NotifCertificateInvalid   NotificationKind = "CERTIFICATE_INVALID"
+	NotifCertificateReminder  NotificationKind = "CERTIFICATE_REMINDER"
+	NotifReimbursementSubmit  NotificationKind = "REIMBURSEMENT_SUBMITTED"
+	NotifReimbursementDecided NotificationKind = "REIMBURSEMENT_DECIDED"
+	NotifSessionRevoked       NotificationKind = "SESSION_REVOKED"
+)
+
+type NotificationStatus string
+
+const (
+	NotifStatusPending NotificationStatus = "PENDING"
+	NotifStatusSent    NotificationStatus = "SENT"
+	NotifStatusFailed  NotificationStatus = "FAILED"
+)
+
 type RequestStatus string
 
 const (

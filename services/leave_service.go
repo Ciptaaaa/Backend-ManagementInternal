@@ -19,6 +19,7 @@ type LeaveService struct {
 	holidays   repository.HolidayRepository
 	tx         repository.TxManager
 	audit      *AuditService
+	notif      *NotificationService
 	clock      Clock
 	files      storage.FileStorage
 	loc        *time.Location
@@ -33,6 +34,7 @@ type LeaveDeps struct {
 	Holidays   repository.HolidayRepository
 	Tx         repository.TxManager
 	Audit      *AuditService
+	Notif      *NotificationService
 	Clock      Clock
 	Files      storage.FileStorage
 	Location   *time.Location
@@ -49,6 +51,7 @@ func NewLeaveService(d LeaveDeps) *LeaveService {
 		holidays:   d.Holidays,
 		tx:         d.Tx,
 		audit:      d.Audit,
+		notif:      d.Notif,
 		clock:      d.Clock,
 		files:      d.Files,
 		loc:        d.Location,

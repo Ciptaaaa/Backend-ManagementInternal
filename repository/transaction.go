@@ -22,6 +22,8 @@ type Repos struct {
 	ReimbCat     ReimbursementCategoryRepository
 	Reimb        ReimbursementRepository
 	ReimbAttach  ReimbursementAttachmentRepository
+	Notification NotificationRepository
+	Dashboard    DashboardRepository
 }
 
 func New(db *gorm.DB) *Repos {
@@ -43,6 +45,8 @@ func New(db *gorm.DB) *Repos {
 		ReimbCat:     &reimbursementCategoryRepository{db: db},
 		Reimb:        &reimbursementRepository{db: db},
 		ReimbAttach:  &reimbursementAttachmentRepository{db: db},
+		Notification: &notificationRepository{db: db},
+		Dashboard:    &dashboardRepository{db: db},
 	}
 }
 
