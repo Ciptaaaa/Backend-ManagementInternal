@@ -103,25 +103,28 @@ func seedFixture(t *testing.T, tx *gorm.DB) fixture {
 	year := time.Now().Year()
 	require.NoError(t, tx.Exec(`
 		INSERT INTO holidays (id, date, name, holiday_type, source, is_active)
-		VALUES (?, ?, 'Uji Libur', 'NATIONAL', 'MANUAL', true)`,
+		VALUES (?, ?, 'Uji Libur', 'NATIONAL', 'MANUAL', true)
+		ON CONFLICT (date) DO NOTHING`,
 		uuid.New(), fmt.Sprintf("%d-01-01", year)).Error)
 
 	return f
 }
 
-func withServiceToken(t *testing.T, tx *gorm.DB, fn func()) {
+func withServiceToken(t *testing.T, db *gorm.DB, fn func(tx *gorm.DB)) {
 	t.Helper()
-	require.NoError(t, tx.Exec(`SELECT set_config('bob.tx_token', ?, true)`, uuid.NewString()).Error)
-	defer func() {
-		require.NoError(t, tx.Exec(`RESET bob.tx_token`).Error)
-	}()
-	fn()
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SET LOCAL bob.tx_token = '` + uuid.NewString() + `'`).Error; err != nil {
+			return err
+		}
+		fn(tx)
+		return nil
+	}))
 }
 
-func insertLeave(t *testing.T, tx *gorm.DB, id, userID, typeID, chargedID uuid.UUID,
+func insertLeave(t *testing.T, db *gorm.DB, id, userID, typeID, chargedID uuid.UUID,
 	start, end string, totalDays, deducted int, status string) {
 	t.Helper()
-	withServiceToken(t, tx, func() {
+	withServiceToken(t, db, func(tx *gorm.DB) {
 		require.NoError(t, tx.Exec(`
 			INSERT INTO leave_requests (id, user_id, leave_type_id, charged_leave_type_id,
 				leave_year, start_date, end_date, total_days, deducted_days, reason, status,
@@ -143,12 +146,15 @@ func TestOverlapConstraint_RejectsIntersectingActiveLeave(t *testing.T) {
 			fmt.Sprintf("%d-03-02", year), fmt.Sprintf("%d-03-04", year), 3, 3, "PENDING")
 
 		// Rentang beririsan harus ditolak oleh EXCLUDE constraint.
+		require.NoError(t, tx.Exec(`SAVEPOINT before_overlap`).Error)
+		require.NoError(t, tx.Exec(`SET LOCAL bob.tx_token = '`+uuid.NewString()+`'`).Error)
 		err := tx.Exec(`
 			INSERT INTO leave_requests (id, user_id, leave_type_id, charged_leave_type_id,
 				leave_year, start_date, end_date, total_days, deducted_days, reason, status)
 			VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 'bentrok', 'PENDING')`,
 			uuid.New(), f.userA, f.annualID, f.annualID, year,
 			fmt.Sprintf("%d-03-04", year), fmt.Sprintf("%d-03-05", year)).Error
+		require.NoError(t, tx.Exec(`ROLLBACK TO SAVEPOINT before_overlap`).Error)
 		require.Error(t, err, "pengajuan beririsan harus ditolak database")
 		require.Contains(t, err.Error(), "leave_requests_no_overlap")
 	})
@@ -169,11 +175,7 @@ func TestOverlapConstraint_AllowsAfterCancel(t *testing.T) {
 			 cancel_reason='EMPLOYEE_CANCELLED' WHERE id = ?`, id).Error)
 
 		// Rentang sama kini boleh dipakai lagi.
-		require.NoError(t, tx.Exec(`
-			INSERT INTO leave_requests (id, user_id, leave_type_id, charged_leave_type_id,
-				leave_year, start_date, end_date, total_days, deducted_days, reason, status)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 3, 3, 'baru', 'PENDING')`,
-			uuid.New(), f.userA, f.annualID, f.annualID, year, start, end).Error)
+		insertLeave(t, tx, uuid.New(), f.userA, f.annualID, f.annualID, start, end, 3, 3, "PENDING")
 	})
 }
 
