@@ -117,7 +117,9 @@ func withServiceToken(t *testing.T, db *gorm.DB, fn func(tx *gorm.DB)) {
 			return err
 		}
 		fn(tx)
-		return nil
+		// SET LOCAL bertahan di seluruh transaksi luar (SAVEPOINT tidak meresetnya),
+		// jadi kosongkan lagi agar query berikutnya di inTx tidak dianggap bertoken.
+		return tx.Exec(`SET LOCAL bob.tx_token = ''`).Error
 	}))
 }
 
