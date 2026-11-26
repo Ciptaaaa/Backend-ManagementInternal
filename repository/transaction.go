@@ -19,6 +19,9 @@ type Repos struct {
 	Holiday      HolidayRepository
 	HolidayAdmin HolidayAdminRepository
 	RateLimit    RateLimitRepository
+	ReimbCat     ReimbursementCategoryRepository
+	Reimb        ReimbursementRepository
+	ReimbAttach  ReimbursementAttachmentRepository
 }
 
 func New(db *gorm.DB) *Repos {
@@ -37,6 +40,9 @@ func New(db *gorm.DB) *Repos {
 		Holiday:      &holidayRepository{db: db},
 		HolidayAdmin: &holidayAdminRepository{db: db},
 		RateLimit:    &rateLimitRepository{db: db},
+		ReimbCat:     &reimbursementCategoryRepository{db: db},
+		Reimb:        &reimbursementRepository{db: db},
+		ReimbAttach:  &reimbursementAttachmentRepository{db: db},
 	}
 }
 

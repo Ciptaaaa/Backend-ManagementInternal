@@ -22,6 +22,9 @@ func Run(ctx context.Context, db *gorm.DB, log *slog.Logger) error {
 	if err := seedLeaveTypes(ctx, db, log); err != nil {
 		return fmt.Errorf("seed leave types: %w", err)
 	}
+	if err := seedReimbursementCategories(ctx, db, log); err != nil {
+		return fmt.Errorf("seed reimbursement categories: %w", err)
+	}
 	return nil
 }
 
@@ -191,4 +194,44 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func seedReimbursementCategories(ctx context.Context, db *gorm.DB, log *slog.Logger) error {
+	now := time.Now().UTC()
+	categories := []struct {
+		Code      string
+		Name      string
+		MaxAmount *int64
+	}{
+		{Code: "TRANSPORT", Name: "Transportasi"},
+		{Code: "MEAL", Name: "Konsumsi / Uang Makan"},
+		{Code: "MEDICAL", Name: "Kesehatan"},
+		{Code: "OFFICE", Name: "Perlengkapan Kantor"},
+		{Code: "OTHER", Name: "Lainnya"},
+	}
+
+	for _, c := range categories {
+		var count int64
+		if err := db.WithContext(ctx).Model(&models.ReimbursementCategory{}).
+			Where("code = ?", c.Code).Count(&count).Error; err != nil {
+			return fmt.Errorf("check category %s: %w", c.Code, err)
+		}
+		if count > 0 {
+			continue
+		}
+		row := &models.ReimbursementCategory{
+			ID:        uuid.New(),
+			Code:      c.Code,
+			Name:      c.Name,
+			MaxAmount: c.MaxAmount,
+			IsActive:  true,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		if err := db.WithContext(ctx).Create(row).Error; err != nil {
+			return fmt.Errorf("create category %s: %w", c.Code, err)
+		}
+	}
+	log.Info("seed_reimbursement_categories: selesai", "count", len(categories))
+	return nil
 }

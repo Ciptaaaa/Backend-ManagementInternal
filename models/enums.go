@@ -58,6 +58,26 @@ const (
 	AuditAttachmentDeleteFailed   AuditAction = "ATTACHMENT_DELETE_FAILED"
 	AuditLeaveQuotaAdjusted       AuditAction = "LEAVE_QUOTA_ADJUSTED"
 	AuditNegativeBalanceConfirmed AuditAction = "NEGATIVE_BALANCE_CONFIRMED"
+
+	AuditReimbursementSubmitted        AuditAction = "REIMBURSEMENT_SUBMITTED"
+	AuditReimbursementApproved         AuditAction = "REIMBURSEMENT_APPROVED"
+	AuditReimbursementRejected         AuditAction = "REIMBURSEMENT_REJECTED"
+	AuditReimbursementCancelledByOwner AuditAction = "REIMBURSEMENT_CANCELLED_BY_OWNER"
+	AuditReimbursementCancelledByAdmin AuditAction = "REIMBURSEMENT_CANCELLED_BY_ADMIN"
+	AuditReimbursementCancelledOnDeact AuditAction = "REIMBURSEMENT_CANCELLED_ON_DEACTIVATION"
+	AuditReimbursementPaid             AuditAction = "REIMBURSEMENT_PAID"
+	AuditReimbursementCategoryCreated  AuditAction = "REIMBURSEMENT_CATEGORY_CREATED"
+	AuditReimbursementCategoryUpdated  AuditAction = "REIMBURSEMENT_CATEGORY_UPDATED"
+)
+
+type ReimbursementStatus string
+
+const (
+	ReimbStatusPending   ReimbursementStatus = "PENDING"
+	ReimbStatusApproved  ReimbursementStatus = "APPROVED"
+	ReimbStatusRejected  ReimbursementStatus = "REJECTED"
+	ReimbStatusCancelled ReimbursementStatus = "CANCELLED"
+	ReimbStatusPaid      ReimbursementStatus = "PAID"
 )
 
 type RequestStatus string
