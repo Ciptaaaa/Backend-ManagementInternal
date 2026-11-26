@@ -22,12 +22,12 @@ gantt
 
     section Fitur Inti
     Fase 2 - Cuti & Surat Dokter      :done, f2, 2026-10-29, 2d
-    Fase 2b - Holiday Sync            :active, f2b, 2026-10-30, 2d
-    Fase 3 - Reimbursement            :f3, after f2b, 4d
+    Fase 2b - Holiday Sync            :done, f2b, 2026-10-30, 2d
+    Fase 3 - Reimbursement            :done, f3, after f2b, 4d
 
     section Penyelesaian
-    Fase 4 - Notifikasi & Dashboard   :f4, after f3, 4d
-    Fase 5 - Hardening & Deploy       :f5, after f4, 3d
+    Fase 4 - Notifikasi & Dashboard   :done, f4, after f3, 4d
+    Fase 5 - Hardening & Deploy       :done, f5, after f4, 3d
 ```
 
 | Fase | Cakupan | Status |
@@ -35,22 +35,20 @@ gantt
 | **0** | Gate kebijakan HR (3 hari / 7 hari / H-2 / retensi 2 tahun) | ✅ Selesai |
 | **1** | Fondasi: config, DB, migration, auth, user CRUD, middleware | ✅ Selesai & merged |
 | **2** | Cuti: kebijakan, submit, surat dokter, approve/reject/cancel | ✅ Selesai & merged |
-| **2b** | Holiday sync (API Indonesia) + override admin | 🔄 **PR #8 — menunggu review** |
-| **3** | Reimbursement: kategori, lampiran, approve sebagian, mark paid | ⬜ Belum |
-| **4** | Email notifier, jobs terjadwal, dashboard, audit viewer | ⬜ Belum |
-| **5** | Hardening, Docker, CI, backup, deploy | ⬜ Belum |
+| **2b** | Holiday sync (API Indonesia) + override admin + rekalkulasi | ✅ Selesai & merged |
+| **3** | Reimbursement: kategori, lampiran, approve sebagian, mark paid | ✅ Selesai & merged |
+| **4** | Email notifier, outbox, jobs terjadwal, dashboard, audit viewer | ✅ Selesai & merged |
+| **5** | Hardening, Dockerfile, docker-compose, CI, backup lokal | ✅ Selesai |
 
 ### Ringkasan angka
 
 | Metrik | Jumlah |
 |---|---|
-| Endpoint API | **32** |
-| File Go produksi | 65 |
-| File test | 25 |
-| Test lulus (unit) | 143 |
-| Test lulus (integration PostgreSQL) | 15 |
-| Migration | 4 |
-| Tabel database | 10 |
+| Endpoint API | **52** |
+| File Go produksi | 83 |
+| File test | 38 |
+| Migration | 8 |
+| Tabel database | 14 |
 
 ---
 
@@ -103,11 +101,16 @@ backend/
 ├── routes/              # pemetaan URL → controller
 ├── storage/             # local + cloudinary
 ├── holiday/             # client API hari libur
+├── notifier/            # SMTP & noop notifier
+├── jobs/                # scheduler background (notifikasi, sync, retensi)
 ├── database/
-│   ├── migrations/      # 4 migration up/down
-│   └── seeds/           # admin + jenis cuti
+│   ├── migrations/      # 8 migration up/down
+│   └── seeds/           # admin, jenis cuti, kategori reimbursement
+├── scripts/             # backup.sh & restore.sh (pg_dump -Fc)
 ├── utils/               # apperror, response, jwt, password
 ├── tests/integration/   # test PostgreSQL sungguhan
+├── Dockerfile
+├── docker-compose.yml
 └── docs/                # PRD, ARCHITECTURE, RULES, AGENTS, Postman
 ```
 
@@ -429,8 +432,16 @@ Base URL: `/api/v1` · Auth: `Authorization: Bearer <access_token>`
 | GET | `/leave/requests/me` | Daftar pengajuan sendiri |
 | GET | `/leave/requests/:id` | Detail (karyawan: `conflicts_count`, admin: `conflicts`) |
 | POST | `/leave/requests/:id/certificates` | Susulkan / ganti surat |
+| GET | `/leave/requests/:id/certificates/:attachmentId` | Stream file surat dokter (pemilik / ADMIN) |
 | PATCH | `/leave/requests/:id/cancel` | Batalkan |
 | GET | `/holidays` | Hari libur |
+| GET | `/reimbursement-categories` | Kategori reimbursement aktif |
+| POST | `/reimbursements` | Submit reimbursement (multipart 1–5 struk) |
+| GET | `/reimbursements/me` | Daftar reimbursement sendiri |
+| GET | `/reimbursements/:id` | Detail reimbursement + lampiran |
+| GET | `/reimbursements/:id/attachments/:attachmentId` | Stream file struk (pemilik / ADMIN) |
+| PATCH | `/reimbursements/:id/cancel` | Batalkan pengajuan `PENDING` |
+| GET | `/dashboard/me` | Ringkasan saldo, pending cuti & reimbursement |
 
 ### Admin
 
@@ -441,6 +452,7 @@ Base URL: `/api/v1` · Auth: `Authorization: Bearer <access_token>`
 | PATCH | `/users/:id/status` | Aktif/nonaktif (proteksi min 2 admin) |
 | POST | `/users/:id/reset-password` | Reset password |
 | GET | `/admin/leave/requests` | Semua pengajuan + filter |
+| POST | `/admin/leave/requests/recalculate` | Rekalkulasi cuti per tahun |
 | PATCH | `/admin/leave/requests/:id/approve` | Setujui (`confirm_negative_balance`) |
 | PATCH | `/admin/leave/requests/:id/reject` | Tolak (alasan wajib) |
 | PATCH | `/admin/leave/requests/:id/cancel` | Batalkan (alasan wajib) |
@@ -450,6 +462,17 @@ Base URL: `/api/v1` · Auth: `Authorization: Bearer <access_token>`
 | DELETE | `/admin/holidays/readiness/:year` | Batalkan penandaan |
 | GET | `/admin/holidays/sync-logs` | Riwayat sinkronisasi |
 | POST/PATCH/DELETE | `/admin/holidays` | CRUD hari libur + override |
+| GET | `/admin/reimbursements` | Semua pengajuan reimbursement + filter |
+| PATCH | `/admin/reimbursements/:id/approve` | Setujui penuh/sebagian (`approved_amount`) |
+| PATCH | `/admin/reimbursements/:id/reject` | Tolak (alasan wajib) |
+| PATCH | `/admin/reimbursements/:id/cancel` | Batalkan `PENDING`/`APPROVED` |
+| PATCH | `/admin/reimbursements/:id/mark-paid` | Tandai `PAID` (`paid_at` valid) |
+| GET/POST | `/admin/reimbursement-categories` | List & buat kategori |
+| PATCH | `/admin/reimbursement-categories/:id` | Ubah kategori |
+| GET | `/admin/dashboard` | Statistik admin + banner `needs_recalculation` |
+| GET | `/admin/audit-logs` | Audit log viewer |
+| GET | `/admin/notifications` | Daftar notifikasi gagal kirim |
+| POST | `/admin/notifications/:id/resend` | Jadwalkan kirim ulang notifikasi |
 
 Collection siap import: [`docs/postman-collection.json`](docs/postman-collection.json) — 63 request dalam 10 folder, variabel & script otomatis.
 Panduan langkah demi langkah tersedia lokal di `docs/POSTMAN-TESTING.md`.
@@ -510,6 +533,16 @@ RUN_SEED=true go run ./cmd/server
 
 # 5. Jalankan
 go run ./cmd/server
+
+# Atau via Docker Compose (postgres + migrate + holidayapi internal + backend)
+docker compose up -d --build
+```
+
+### Backup & Restore Lokal
+
+```bash
+DB_URL="postgres://..." ./scripts/backup.sh
+DB_URL="postgres://..." ./scripts/restore.sh ./backups/backup_xxx.dump
 ```
 
 ### Perintah umum
