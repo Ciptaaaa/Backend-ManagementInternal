@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD wajib diisi}
+      POSTGRES_DB: ${DB_NAME:-management_internal}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-management_internal}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  migrate:
+    image: migrate/migrate:v4.18.1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./database/migrations:/migrations:ro
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://${DB_USER:-postgres}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-management_internal}?sslmode=disable"
+      - "up"
+    networks:
+      - internal
+
+  holidayapi:
+    image: ghcr.io/ilramdhan/holidayapi:latest
+    restart: unless-stopped
+    environment:
+      JWT_SECRET_KEY: ${HOLIDAY_SERVICE_JWT_SECRET:?HOLIDAY_SERVICE_JWT_SECRET wajib diisi}
+      ADMIN_API_KEY: ${HOLIDAY_API_KEY:?HOLIDAY_API_KEY wajib diisi}
+    volumes:
+      - holidaydata:/app/data
+    # Tidak expose port ke host; hanya dapat diakses dari jaringan internal (PRD §5.9).
+    networks:
+      - internal
+
+  backend:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      HOLIDAY_API_BASE_URL: http://holidayapi:8080/api/v1
+      SCHEDULER_ENABLED: "true"
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    networks:
+      - internal
+
+volumes:
+  pgdata:
+  holidaydata:
+
+networks:
+  internal:
+    driver: bridge

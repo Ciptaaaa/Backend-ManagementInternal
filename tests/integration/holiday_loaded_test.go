@@ -29,7 +29,8 @@ func TestLoadedYears_RequiresSuccessfulSyncNotJustRows(t *testing.T) {
 		// Satu entri manual saja.
 		require.NoError(t, tx.Exec(`
 			INSERT INTO holidays (id, date, name, holiday_type, source, is_active)
-			VALUES (?, ?, 'Tahun Baru', 'NATIONAL', 'MANUAL', true)`,
+			VALUES (?, ?, 'Tahun Baru', 'NATIONAL', 'MANUAL', true)
+			ON CONFLICT (date) DO NOTHING`,
 			uuid.New(), fmt.Sprintf("%d-01-01", year)).Error)
 
 		loaded, err := repo.LoadedYears(tx.Statement.Context, []int{year})
