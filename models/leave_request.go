@@ -50,6 +50,8 @@ type LeaveAttachment struct {
 	DeletedAt            *time.Time              `gorm:"type:timestamptz"`
 	DeletedBy            *uuid.UUID              `gorm:"type:uuid"`
 	ReplacedByAttachment *uuid.UUID              `gorm:"type:uuid;column:replaced_by_attachment_id"`
+	PurgedAt             *time.Time              `gorm:"type:timestamptz"`
+	PurgeReason          *string                 `gorm:"type:varchar(40)"`
 	CreatedAt            time.Time
 }
 
