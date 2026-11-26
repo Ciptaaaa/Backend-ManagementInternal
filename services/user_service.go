@@ -16,31 +16,34 @@ import (
 )
 
 type UserService struct {
-	users    repository.UserRepository
-	tokens   repository.RefreshTokenRepository
-	tx       repository.TxManager
-	audit    *AuditService
-	clock    Clock
-	minAdmin int
+	users     repository.UserRepository
+	tokens    repository.RefreshTokenRepository
+	leaveReqs repository.LeaveRequestRepository
+	tx        repository.TxManager
+	audit     *AuditService
+	clock     Clock
+	minAdmin  int
 }
 
 type UserDeps struct {
-	Users    repository.UserRepository
-	Tokens   repository.RefreshTokenRepository
-	Tx       repository.TxManager
-	Audit    *AuditService
-	Clock    Clock
-	MinAdmin int
+	Users     repository.UserRepository
+	Tokens    repository.RefreshTokenRepository
+	LeaveReqs repository.LeaveRequestRepository
+	Tx        repository.TxManager
+	Audit     *AuditService
+	Clock     Clock
+	MinAdmin  int
 }
 
 func NewUserService(d UserDeps) *UserService {
 	return &UserService{
-		users:    d.Users,
-		tokens:   d.Tokens,
-		tx:       d.Tx,
-		audit:    d.Audit,
-		clock:    d.Clock,
-		minAdmin: d.MinAdmin,
+		users:     d.Users,
+		tokens:    d.Tokens,
+		leaveReqs: d.LeaveReqs,
+		tx:        d.Tx,
+		audit:     d.Audit,
+		clock:     d.Clock,
+		minAdmin:  d.MinAdmin,
 	}
 }
 
@@ -190,9 +193,6 @@ func (s *UserService) Update(ctx context.Context, id uuid.UUID, in UpdateUserInp
 	return user, nil
 }
 
-// SetActive menjalankan alur penonaktifan ARCHITECTURE §4.7:
-// cek last-admin, nonaktifkan, revoke refresh token, catat audit.
-// Pembatalan pengajuan PENDING ditambahkan di fase 2–3.
 func (s *UserService) SetActive(ctx context.Context, id uuid.UUID, active bool, actorID uuid.UUID, ip string) error {
 	user, err := s.users.FindByID(ctx, id)
 	if err != nil {
@@ -201,8 +201,6 @@ func (s *UserService) SetActive(ctx context.Context, id uuid.UUID, active bool, 
 	if user.IsActive == active {
 		return nil
 	}
-	// Dicek ulang di dalam transaksi agar advisory lock menahan perubahan
-	// bersamaan (dua admin menonaktifkan admin terakhir sekaligus).
 	checkAdmin := !active && user.Role == models.RoleAdmin
 
 	now := s.clock.Now()
@@ -223,6 +221,24 @@ func (s *UserService) SetActive(ctx context.Context, id uuid.UUID, active bool, 
 		if !active {
 			if err := s.tokens.RevokeAllForUser(ctx, id, models.RevokeUserDeactivated, now); err != nil {
 				return err
+			}
+			if s.leaveReqs != nil {
+				cancelled, err := s.leaveReqs.CancelPendingByUser(ctx, id, models.CancelUserDeactivated, now)
+				if err != nil {
+					return err
+				}
+				if cancelled > 0 {
+					if err := s.audit.Record(ctx, AuditInput{
+						ActorID:    &actorID,
+						Action:     models.AuditLeaveCancelledOnDeactive,
+						EntityType: "user",
+						EntityID:   &user.ID,
+						Metadata:   map[string]any{"cancelled_count": cancelled},
+						IP:         ip,
+					}); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		return s.audit.Record(ctx, AuditInput{
@@ -282,8 +298,6 @@ func (s *UserService) Get(ctx context.Context, id uuid.UUID) (*models.User, erro
 	return user, nil
 }
 
-// ListUsers memetakan query DTO ke filter repository agar controller tidak
-// bergantung pada tipe layer repository.
 func (s *UserService) ListUsers(ctx context.Context, q dto.UserListQuery) ([]models.User, int64, error) {
 	return s.users.List(ctx, repository.ListUsersFilter{
 		Search: q.Search,
@@ -294,15 +308,7 @@ func (s *UserService) ListUsers(ctx context.Context, q dto.UserListQuery) ([]mod
 	})
 }
 
-// ensureAdminRemains memastikan masih ada cukup admin aktif setelah perubahan.
-//
-// Count dilakukan di dalam transaksi dengan advisory lock per role agar dua
-// admin yang menonaktifkan/menurunkan role admin terakhir secara bersamaan
-// tidak sama-sama lolos (keduanya membaca count yang sama), yang akan membuat
-// sistem kehilangan seluruh admin aktif.
 func (s *UserService) ensureAdminRemains(ctx context.Context, excludeID uuid.UUID) error {
-	// Lock global untuk perubahan role/status admin. Konstanta dipilih
-	// sembarang namun tetap (stabil antar proses).
 	if err := s.users.LockRoleChanges(ctx); err != nil {
 		return err
 	}

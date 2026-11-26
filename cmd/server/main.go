@@ -70,12 +70,13 @@ func run(log *slog.Logger) error {
 		Lockout:     cfg.JWT.LoginLockout,
 	})
 	userSvc := services.NewUserService(services.UserDeps{
-		Users:    repos.User,
-		Tokens:   repos.RefreshToken,
-		Tx:       repos.Tx,
-		Audit:    auditSvc,
-		Clock:    clock,
-		MinAdmin: cfg.App.MinActiveAdmin,
+		Users:     repos.User,
+		Tokens:    repos.RefreshToken,
+		LeaveReqs: repos.LeaveRequest,
+		Tx:        repos.Tx,
+		Audit:     auditSvc,
+		Clock:     clock,
+		MinAdmin:  cfg.App.MinActiveAdmin,
 	})
 	lookup := services.NewAuthLookup(repos.User)
 
@@ -201,8 +202,6 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-// startRateLimitSweeper membuang jendela limiter yang sudah lewat. Kegagalan
-// hanya dicatat; baris lama tidak mengganggu pembatasan, hanya memakan ruang.
 func startRateLimitSweeper(ctx context.Context, log *slog.Logger, limiters ...*middleware.SharedLimiter) {
 	go func() {
 		ticker := time.NewTicker(10 * time.Minute)
