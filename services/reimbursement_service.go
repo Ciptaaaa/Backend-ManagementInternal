@@ -24,6 +24,7 @@ type ReimbursementService struct {
 	attach repository.ReimbursementAttachmentRepository
 	tx     repository.TxManager
 	audit  *AuditService
+	notif  *NotificationService
 	clock  Clock
 	files  storage.FileStorage
 	loc    *time.Location
@@ -36,6 +37,7 @@ type ReimbursementDeps struct {
 	Attach repository.ReimbursementAttachmentRepository
 	Tx     repository.TxManager
 	Audit  *AuditService
+	Notif  *NotificationService
 	Clock  Clock
 	Files  storage.FileStorage
 	Loc    *time.Location
@@ -49,6 +51,7 @@ func NewReimbursementService(d ReimbursementDeps) *ReimbursementService {
 		attach: d.Attach,
 		tx:     d.Tx,
 		audit:  d.Audit,
+		notif:  d.Notif,
 		clock:  d.Clock,
 		files:  d.Files,
 		loc:    d.Loc,
@@ -448,6 +451,12 @@ func (s *ReimbursementService) Approve(ctx context.Context, in ApproveReimbursem
 	if err != nil {
 		return nil, err
 	}
+	if s.notif != nil {
+		s.notif.EnqueueBestEffort(ctx, models.NotifReimbursementDecided, item.UserID, "reimbursement", item.ID, map[string]any{
+			"status":          models.ReimbStatusApproved,
+			"approved_amount": approved,
+		})
+	}
 	return s.reimbs.FindByID(ctx, item.ID)
 }
 
@@ -487,6 +496,12 @@ func (s *ReimbursementService) Reject(ctx context.Context, adminID, id uuid.UUID
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.notif != nil {
+		s.notif.EnqueueBestEffort(ctx, models.NotifReimbursementDecided, item.UserID, "reimbursement", item.ID, map[string]any{
+			"status": models.ReimbStatusRejected,
+			"note":   strings.TrimSpace(note),
+		})
 	}
 	return s.reimbs.FindByID(ctx, item.ID)
 }

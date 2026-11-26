@@ -15,6 +15,7 @@ type Deps struct {
 	Leave          *controllers.LeaveController
 	Holiday        *controllers.HolidayController
 	Reimbursement  *controllers.ReimbursementController
+	Dashboard      *controllers.DashboardController
 	AuthMiddleware fiber.Handler
 	MustChange     fiber.Handler
 	LoginLimiter   fiber.Handler
@@ -51,6 +52,9 @@ func Register(d Deps) {
 	registerHolidayRoutes(api, d)
 	if d.Reimbursement != nil {
 		registerReimbursementRoutes(api, d)
+	}
+	if d.Dashboard != nil {
+		registerDashboardRoutes(api, d)
 	}
 }
 
@@ -115,4 +119,16 @@ func registerReimbursementRoutes(api fiber.Router, d Deps) {
 	admin.Get("/reimbursement-categories", d.Reimbursement.AdminListCategories)
 	admin.Post("/reimbursement-categories", d.Reimbursement.AdminCreateCategory)
 	admin.Patch("/reimbursement-categories/:id", d.Reimbursement.AdminUpdateCategory)
+}
+
+func registerDashboardRoutes(api fiber.Router, d Deps) {
+	authed := api.Group("", d.AuthMiddleware, d.MustChange)
+	authed.Get("/dashboard/me", d.Dashboard.Me)
+
+	admin := api.Group("/admin", d.AuthMiddleware, d.MustChange,
+		middleware.RequireRole(string(models.RoleAdmin)))
+	admin.Get("/dashboard", d.Dashboard.AdminDashboard)
+	admin.Get("/audit-logs", d.Dashboard.AdminAuditLogs)
+	admin.Get("/notifications", d.Dashboard.AdminFailedNotifications)
+	admin.Post("/notifications/:id/resend", d.Dashboard.AdminResendNotification)
 }
