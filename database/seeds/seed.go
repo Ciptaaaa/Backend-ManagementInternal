@@ -105,7 +105,7 @@ func seedLeaveTypes(ctx context.Context, db *gorm.DB, log *slog.Logger) error {
 			CertificateGraceDay: 0,
 			BackdateDays:        0,
 			MaxAdvanceDays:      nil,
-			MinNoticeDays:       2,
+			MinNoticeDays:       1,
 		},
 		{
 			Code:                "SICK",
