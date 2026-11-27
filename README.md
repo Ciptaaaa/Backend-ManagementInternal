@@ -155,7 +155,7 @@ erDiagram
         int max_consec_with "NULL atau 7"
         varchar attachment_policy "NONE atau OPTIONAL"
         varchar deduct_policy "ALWAYS atau UNLESS_CERTIFICATE"
-        int min_notice_days "ANNUAL=2 (H-2 hari kerja)"
+        int min_notice_days "ANNUAL=1 (H-1 hari kerja)"
         int certificate_grace_day
     }
 
@@ -486,7 +486,7 @@ Panduan langkah demi langkah tersedia lokal di `docs/POSTMAN-TESTING.md`.
 | Kuota cuti tahunan | 12 hari/tahun | `leave_types.annual_quota_days` |
 | Batas beruntun cuti tahunan | 3 hari kerja | `max_consec_without_certificate` |
 | Batas beruntun sakit | 3 tanpa surat / 7 dengan surat | `max_consec_without` / `max_consec_with` |
-| Minimal notis cuti tahunan | **H-2 hari kerja** | `min_notice_days` |
+| Minimal notis cuti tahunan | **H-1 hari kerja** | `min_notice_days` |
 | Backdate sakit | 1 hari (hari ini / kemarin) | `backdate_days` |
 | Batas unggah surat | Akhir H+1 pukul 23:59 WIB | `certificate_grace_days` |
 | Saldo minus | Hanya dengan konfirmasi admin | — |
