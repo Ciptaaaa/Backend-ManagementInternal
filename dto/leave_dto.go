@@ -9,9 +9,10 @@ import (
 )
 
 type PreviewLeaveRequest struct {
-	LeaveTypeID uuid.UUID `json:"leave_type_id" validate:"required"`
-	StartDate   string    `json:"start_date" validate:"required,datetime=2006-01-02"`
-	EndDate     string    `json:"end_date" validate:"required,datetime=2006-01-02"`
+	LeaveTypeID    uuid.UUID `json:"leave_type_id" validate:"required"`
+	StartDate      string    `json:"start_date" validate:"required,datetime=2006-01-02"`
+	EndDate        string    `json:"end_date" validate:"required,datetime=2006-01-02"`
+	HasCertificate bool      `json:"has_certificate"`
 }
 
 type SubmitLeaveRequest struct {
