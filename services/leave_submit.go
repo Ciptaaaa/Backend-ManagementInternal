@@ -15,10 +15,11 @@ import (
 )
 
 type PreviewInput struct {
-	UserID      uuid.UUID
-	LeaveTypeID uuid.UUID
-	StartDate   time.Time
-	EndDate     time.Time
+	UserID         uuid.UUID
+	LeaveTypeID    uuid.UUID
+	StartDate      time.Time
+	EndDate        time.Time
+	HasCertificate bool
 }
 
 type PreviewResult struct {
@@ -67,13 +68,15 @@ func (s *LeaveService) Preview(ctx context.Context, in PreviewInput) (*PreviewRe
 		return nil, err
 	}
 
+	hasCert := in.HasCertificate && lt.AttachmentPolicy != models.AttachmentNone
+
 	res, err := LeavePolicy{}.Evaluate(EvaluateInput{
 		Type:                toLeaveTypePolicy(lt),
 		StartDate:           in.StartDate,
 		EndDate:             in.EndDate,
 		Now:                 s.clock.Now().In(s.loc),
 		Holidays:            holidaySet,
-		HasCert:             false,
+		HasCert:             hasCert,
 		ConsecutiveExisting: existing,
 	})
 	if err != nil {

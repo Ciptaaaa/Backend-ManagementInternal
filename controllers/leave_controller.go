@@ -74,10 +74,11 @@ func (h *LeaveController) Preview(c fiber.Ctx) error {
 	}
 
 	res, err := h.leave.Preview(c.Context(), services.PreviewInput{
-		UserID:      actor.ID,
-		LeaveTypeID: req.LeaveTypeID,
-		StartDate:   start,
-		EndDate:     end,
+		UserID:         actor.ID,
+		LeaveTypeID:    req.LeaveTypeID,
+		StartDate:      start,
+		EndDate:        end,
+		HasCertificate: req.HasCertificate,
 	})
 	if err != nil {
 		return err
